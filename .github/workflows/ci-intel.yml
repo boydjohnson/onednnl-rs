@@ -27,6 +27,12 @@ jobs:
               uses: dtolnay/rust-toolchain@master
               with:
                   toolchain: ${{ matrix.rust }}
+                  components: clippy, rustfmt
+
+            # rustfmt.toml uses nightly-only options, so check formatting on nightly.
+            - name: Check formatting
+              if: matrix.rust == 'nightly'
+              run: cargo fmt --check
 
             - name: Cache oneAPI installation
               id: cache-oneapi
@@ -52,6 +58,19 @@ jobs:
               run: |
                   source /opt/intel/oneapi/setvars.sh
                   cargo build
+
+            # The benches use `#![feature(test)]`, so only nightly lints all targets.
+            - name: Run clippy
+              if: matrix.rust == 'stable'
+              run: |
+                  source /opt/intel/oneapi/setvars.sh
+                  cargo clippy --lib --tests --features half -- -D warnings
+
+            - name: Run clippy on all targets
+              if: matrix.rust == 'nightly'
+              run: |
+                  source /opt/intel/oneapi/setvars.sh
+                  cargo clippy --all-targets --features half -- -D warnings
 
             - name: Run tests
               run: |

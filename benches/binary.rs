@@ -18,7 +18,6 @@ use {
         stream::Stream,
     },
     onednnl_sys::{dnnl_data_type_t::dnnl_f32, DNNL_ARG_DST, DNNL_ARG_SRC_0, DNNL_ARG_SRC_1},
-    std::sync::Arc,
     test::Bencher,
 };
 
@@ -28,7 +27,7 @@ fn binary_add(b: &mut Bencher) {
 
     set_primitive_cache_capacity(2).unwrap();
 
-    let stream = Arc::new(Stream::new(engine.clone()).unwrap());
+    let stream = Stream::new(engine.clone()).unwrap();
 
     let src0_desc = MemoryDescriptor::new([3], DataType::F32, FormatTag::x).unwrap();
     let src1_desc = MemoryDescriptor::new([3], DataType::F32, FormatTag::x).unwrap();
@@ -46,18 +45,17 @@ fn binary_add(b: &mut Bencher) {
     assert!(primitive.is_ok());
     let primitive = primitive.unwrap();
 
-    let s0_buffer = AlignedBuffer::new(&[4.0f32, 5.0, 6.0]).unwrap().into();
+    let s0_buffer = AlignedBuffer::new(&[4.0f32, 5.0, 6.0]).unwrap();
 
     // Allocate and initialize memory
     let src0_memory = Memory::new_with_user_buffer(engine.clone(), src0_desc, s0_buffer).unwrap();
 
-    let s1_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap().into();
+    let s1_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap();
 
     let src1_memory = Memory::new_with_user_buffer(engine.clone(), src1_desc, s1_buffer).unwrap();
 
-    let output = AlignedBuffer::<f32>::zeroed(dst_desc.get_size() / data_type_size(dnnl_f32))
-        .unwrap()
-        .into();
+    let output =
+        AlignedBuffer::<f32>::zeroed(dst_desc.get_size() / data_type_size(dnnl_f32)).unwrap();
 
     let mut dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output).unwrap();
 

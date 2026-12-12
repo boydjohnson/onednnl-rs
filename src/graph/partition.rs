@@ -67,7 +67,7 @@ impl OneDNNGraphPartition {
     }
 
     pub fn get_input_ports(&self) -> Result<Vec<LogicalTensor>, DnnlError> {
-        let num = self.get_input_ports_num()? as usize;
+        let num = self.get_input_ports_num()?;
 
         // 1) Reserve space for `num` dnnl_graph_logical_tensor_t values
         let mut raw_ports = Vec::<dnnl_graph_logical_tensor_t>::with_capacity(num);
@@ -91,7 +91,7 @@ impl OneDNNGraphPartition {
     }
 
     pub fn get_output_ports(&self) -> Result<Vec<LogicalTensor>, DnnlError> {
-        let num = self.get_output_ports_num()? as usize;
+        let num = self.get_output_ports_num()?;
         let mut raw_ports = Vec::<dnnl_graph_logical_tensor_t>::with_capacity(num);
 
         let status = unsafe {
