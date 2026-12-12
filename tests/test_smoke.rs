@@ -20,7 +20,6 @@ use {
         dnnl_data_type_t::dnnl_f32, DNNL_ARG_BIAS, DNNL_ARG_DST, DNNL_ARG_SRC, DNNL_ARG_SRC_0,
         DNNL_ARG_SRC_1, DNNL_ARG_WEIGHTS,
     },
-    std::sync::Arc,
 };
 
 #[test]
@@ -44,12 +43,12 @@ pub fn test_smoke_binary_add() {
     assert!(primitive.is_ok());
     let primitive = primitive.unwrap();
 
-    let s0_buffer = AlignedBuffer::new(&[4.0f32, 5.0, 6.0]).unwrap().into();
+    let s0_buffer = AlignedBuffer::new(&[4.0f32, 5.0, 6.0]).unwrap();
 
     // Allocate and initialize memory
     let src0_memory = Memory::new_with_user_buffer(engine.clone(), src0_desc, s0_buffer).unwrap();
 
-    let s1_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap().into();
+    let s1_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap();
 
     let src1_memory = Memory::new_with_user_buffer(engine.clone(), src1_desc, s1_buffer).unwrap();
 
@@ -58,7 +57,7 @@ pub fn test_smoke_binary_add() {
     // Configure the binary operation
 
     // Execute the primitive
-    let stream = Arc::new(Stream::new(engine.clone()).unwrap());
+    let stream = Stream::new(engine.clone()).unwrap();
     let args = vec![
         ExecArg::input(DNNL_ARG_SRC_0, &src0_memory),
         ExecArg::input(DNNL_ARG_SRC_1, &src1_memory),
@@ -99,15 +98,12 @@ pub fn test_smoke_matmul() {
     // Step 3: Allocate Aligned Buffers
     // Initialize src and weights with sample data, dst with zeros
     let src_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0])
-        .expect("Failed to allocate src buffer")
-        .into();
+        .expect("Failed to allocate src buffer");
     let weights_buffer = AlignedBuffer::new(&[7.0f32, 8.0, 9.0, 10.0, 11.0, 12.0])
-        .expect("Failed to allocate weights buffer")
-        .into();
+        .expect("Failed to allocate weights buffer");
     let output_buffer =
         AlignedBuffer::<f32>::zeroed(dst_desc.get_size() / data_type_size(dnnl_f32))
-            .expect("Failed to allocate output buffer")
-            .into();
+            .expect("Failed to allocate output buffer");
 
     let bias_desc = MemoryDescriptor::new([1, 2, 2], DataType::F32, FormatTag::abc).unwrap();
 
@@ -144,7 +140,7 @@ pub fn test_smoke_matmul() {
 
     // Step 7: Create a Stream
     // A stream is required to execute the primitive
-    let stream = Arc::new(Stream::new(engine.clone()).expect("Failed to create stream"));
+    let stream = Stream::new(engine.clone()).expect("Failed to create stream");
 
     // Step 8: Define Execution Arguments
     // Map each argument kind to its corresponding Memory object
@@ -221,19 +217,18 @@ pub fn test_reduction_smoke() {
     assert!(primitive.is_ok());
     let primitive = primitive.unwrap();
 
-    let src_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap().into();
+    let src_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap();
 
     // Allocate and initialize memory
     let src_memory = Memory::new_with_user_buffer(engine.clone(), src_desc, src_buffer).unwrap();
 
-    let output = AlignedBuffer::<f32>::zeroed(dst_desc.get_size() / data_type_size(dnnl_f32))
-        .unwrap()
-        .into();
+    let output =
+        AlignedBuffer::<f32>::zeroed(dst_desc.get_size() / data_type_size(dnnl_f32)).unwrap();
 
     let mut dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output).unwrap();
 
     // Execute the primitive
-    let stream = Arc::new(Stream::new(engine.clone()).unwrap());
+    let stream = Stream::new(engine.clone()).unwrap();
     let args = vec![
         ExecArg::input(DNNL_ARG_SRC, &src_memory),
         ExecArg::output(DNNL_ARG_DST, &mut dst_memory),
