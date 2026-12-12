@@ -59,7 +59,7 @@ fn binary_add(b: &mut Bencher) {
         .unwrap()
         .into();
 
-    let dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output).unwrap();
+    let mut dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output).unwrap();
 
     b.iter(|| {
         // Create the primitive
@@ -68,18 +68,9 @@ fn binary_add(b: &mut Bencher) {
 
         // Execute the primitive
         let args = vec![
-            ExecArg {
-                index: DNNL_ARG_SRC_0 as i32,
-                mem: &src0_memory,
-            },
-            ExecArg {
-                index: DNNL_ARG_SRC_1 as i32,
-                mem: &src1_memory,
-            },
-            ExecArg {
-                index: DNNL_ARG_DST as i32,
-                mem: &dst_memory,
-            },
+            ExecArg::input(DNNL_ARG_SRC_0, &src0_memory),
+            ExecArg::input(DNNL_ARG_SRC_1, &src1_memory),
+            ExecArg::output(DNNL_ARG_DST, &mut dst_memory),
         ];
 
         let result = primitive.execute(&stream, args);

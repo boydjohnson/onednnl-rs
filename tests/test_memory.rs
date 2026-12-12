@@ -131,25 +131,17 @@ fn test_execute_mixes_element_types() {
         AlignedBuffer::new(&[10.0f32, 20.0, 30.0]).unwrap(),
     )
     .unwrap();
-    let dst = Memory::<i32>::new_with_library_buffer(engine.clone(), desc(dnnl_s32, 3)).unwrap();
+    let mut dst =
+        Memory::<i32>::new_with_library_buffer(engine.clone(), desc(dnnl_s32, 3)).unwrap();
 
     let stream = Stream::new(engine.clone()).unwrap();
     primitive
         .execute(
             &stream,
             vec![
-                ExecArg {
-                    index: DNNL_ARG_SRC_0 as i32,
-                    mem: &src0,
-                },
-                ExecArg {
-                    index: DNNL_ARG_SRC_1 as i32,
-                    mem: &src1,
-                },
-                ExecArg {
-                    index: DNNL_ARG_DST as i32,
-                    mem: &dst,
-                },
+                ExecArg::input(DNNL_ARG_SRC_0, &src0),
+                ExecArg::input(DNNL_ARG_SRC_1, &src1),
+                ExecArg::output(DNNL_ARG_DST, &mut dst),
             ],
         )
         .unwrap();
@@ -182,58 +174,50 @@ fn add_8(engine: &Arc<Engine>) -> (Primitive<ForwardBinaryConfig>, Memory<f32>, 
 fn args<'a>(
     src0: &'a dyn AnyMemory,
     src1: &'a dyn AnyMemory,
-    dst: &'a dyn AnyMemory,
+    dst: &'a mut dyn AnyMemory,
 ) -> Vec<ExecArg<'a>> {
     vec![
-        ExecArg {
-            index: DNNL_ARG_SRC_0 as i32,
-            mem: src0,
-        },
-        ExecArg {
-            index: DNNL_ARG_SRC_1 as i32,
-            mem: src1,
-        },
-        ExecArg {
-            index: DNNL_ARG_DST as i32,
-            mem: dst,
-        },
+        ExecArg::input(DNNL_ARG_SRC_0, src0),
+        ExecArg::input(DNNL_ARG_SRC_1, src1),
+        ExecArg::output(DNNL_ARG_DST, dst),
     ]
 }
 
 #[test]
 fn test_execute_rejects_small_memory() {
     let engine = Engine::new(Engine::CPU, 0).unwrap();
-    let (add, src0, src1) = add_8(&engine);
+    let (add, mut src0, src1) = add_8(&engine);
     let stream = Stream::new(engine.clone()).unwrap();
 
     // oneDNN addresses dst by the primitive's descriptor: without the check it
     // writes all 8 sums into this 1-float buffer.
-    let small = Memory::new_with_user_buffer(
+    let mut small = Memory::new_with_user_buffer(
         engine.clone(),
         desc(dnnl_f32, 1),
         AlignedBuffer::new(&[-1.0f32]).unwrap(),
     )
     .unwrap();
     assert_eq!(
-        add.execute(&stream, args(&src0, &src1, &small)),
+        add.execute(&stream, args(&src0, &src1, &mut small)),
         Err(DnnlError::InvalidArguments)
     );
     assert_eq!(small.to_vec().unwrap(), vec![-1.0]);
 
     // A small source is rejected too.
     assert_eq!(
-        add.execute(&stream, args(&small, &src1, &src0)),
+        add.execute(&stream, args(&small, &src1, &mut src0)),
         Err(DnnlError::InvalidArguments)
     );
 
     // A small descriptor over a big enough buffer is fine.
-    let roomy = Memory::new_with_user_buffer(
+    let mut roomy = Memory::new_with_user_buffer(
         engine.clone(),
         desc(dnnl_f32, 1),
         AlignedBuffer::new(&[-1.0f32; 8]).unwrap(),
     )
     .unwrap();
-    add.execute(&stream, args(&src0, &src1, &roomy)).unwrap();
+    add.execute(&stream, args(&src0, &src1, &mut roomy))
+        .unwrap();
     stream.wait().unwrap();
     assert_eq!(roomy.to_vec().unwrap(), vec![3.0; 8]);
 }
@@ -244,9 +228,10 @@ fn test_execute_rejects_memory_without_buffer() {
     let (add, src0, src1) = add_8(&engine);
     let stream = Stream::new(engine.clone()).unwrap();
 
-    let no_buffer = Memory::<f32>::new_without_buffer(engine.clone(), desc(dnnl_f32, 8)).unwrap();
+    let mut no_buffer =
+        Memory::<f32>::new_without_buffer(engine.clone(), desc(dnnl_f32, 8)).unwrap();
     assert_eq!(
-        add.execute(&stream, args(&src0, &src1, &no_buffer)),
+        add.execute(&stream, args(&src0, &src1, &mut no_buffer)),
         Err(DnnlError::InvalidArguments)
     );
 }
@@ -258,14 +243,14 @@ fn test_execute_rejects_wrong_data_type() {
     let stream = Stream::new(engine.clone()).unwrap();
 
     // The size of the f32 dst, the wrong type.
-    let ints = Memory::new_with_user_buffer(
+    let mut ints = Memory::new_with_user_buffer(
         engine.clone(),
         desc(dnnl_s32, 8),
         AlignedBuffer::new(&[0i32; 8]).unwrap(),
     )
     .unwrap();
     assert_eq!(
-        add.execute(&stream, args(&src0, &src1, &ints)),
+        add.execute(&stream, args(&src0, &src1, &mut ints)),
         Err(DnnlError::InvalidDataType)
     );
     assert_eq!(ints.to_vec().unwrap(), vec![0; 8]);

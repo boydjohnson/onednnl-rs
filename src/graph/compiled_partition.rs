@@ -107,9 +107,9 @@ impl CompiledPartition {
     /// of one partition and the input of the next; a tensor can't be both an
     /// input and an output of one call.
     ///
-    /// The work may still be running when this returns (on a GPU, or an
-    /// out-of-order stream). Call [`Stream::wait`] before reading, changing or
-    /// dropping any of these tensors.
+    /// Waits for the work to finish before returning: oneDNN may only queue
+    /// it (on a GPU, or the SYCL CPU runtime), and the tensors are free to be
+    /// read, changed or dropped once the borrows end.
     pub fn execute(
         &self,
         stream: &Stream,
@@ -143,11 +143,12 @@ impl CompiledPartition {
             )
         };
 
+        // Wait even when the call failed, in case some of the work was queued.
+        let waited = stream.wait();
         if status != dnnl_status_t::dnnl_success {
             return Err(status.into());
         }
-
-        Ok(())
+        waited
     }
 
     pub fn query_logical_tensor(&self, index: usize) -> Result<LogicalTensor, DnnlError> {

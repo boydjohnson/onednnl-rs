@@ -53,25 +53,16 @@ pub fn test_smoke_binary_add() {
 
     let src1_memory = Memory::new_with_user_buffer(engine.clone(), src1_desc, s1_buffer).unwrap();
 
-    let dst_memory = Memory::<f32>::new_with_library_buffer(engine.clone(), dst_desc).unwrap();
+    let mut dst_memory = Memory::<f32>::new_with_library_buffer(engine.clone(), dst_desc).unwrap();
 
     // Configure the binary operation
 
     // Execute the primitive
     let stream = Arc::new(Stream::new(engine.clone()).unwrap());
     let args = vec![
-        ExecArg {
-            index: DNNL_ARG_SRC_0 as i32,
-            mem: &src0_memory,
-        },
-        ExecArg {
-            index: DNNL_ARG_SRC_1 as i32,
-            mem: &src1_memory,
-        },
-        ExecArg {
-            index: DNNL_ARG_DST as i32,
-            mem: &dst_memory,
-        },
+        ExecArg::input(DNNL_ARG_SRC_0, &src0_memory),
+        ExecArg::input(DNNL_ARG_SRC_1, &src1_memory),
+        ExecArg::output(DNNL_ARG_DST, &mut dst_memory),
     ];
 
     let result = primitive.execute(&stream, args);
@@ -148,7 +139,7 @@ pub fn test_smoke_matmul() {
     let bias_memory = Memory::new_with_user_buffer(engine.clone(), bias_desc, bias_buffer)
         .expect("Failed to create bias memory");
 
-    let dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output_buffer)
+    let mut dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output_buffer)
         .expect("Failed to create destination memory");
 
     // Step 7: Create a Stream
@@ -158,22 +149,10 @@ pub fn test_smoke_matmul() {
     // Step 8: Define Execution Arguments
     // Map each argument kind to its corresponding Memory object
     let args = vec![
-        ExecArg {
-            index: DNNL_ARG_SRC_0 as i32,
-            mem: &src_memory,
-        },
-        ExecArg {
-            index: DNNL_ARG_WEIGHTS as i32,
-            mem: &weights_memory,
-        },
-        ExecArg {
-            index: DNNL_ARG_BIAS as i32,
-            mem: &bias_memory,
-        },
-        ExecArg {
-            index: DNNL_ARG_DST as i32,
-            mem: &dst_memory,
-        },
+        ExecArg::input(DNNL_ARG_SRC_0, &src_memory),
+        ExecArg::input(DNNL_ARG_WEIGHTS, &weights_memory),
+        ExecArg::input(DNNL_ARG_BIAS, &bias_memory),
+        ExecArg::output(DNNL_ARG_DST, &mut dst_memory),
     ];
 
     // Step 9: Execute the MatMul Primitive
@@ -251,19 +230,13 @@ pub fn test_reduction_smoke() {
         .unwrap()
         .into();
 
-    let dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output).unwrap();
+    let mut dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output).unwrap();
 
     // Execute the primitive
     let stream = Arc::new(Stream::new(engine.clone()).unwrap());
     let args = vec![
-        ExecArg {
-            index: DNNL_ARG_SRC as i32,
-            mem: &src_memory,
-        },
-        ExecArg {
-            index: DNNL_ARG_DST as i32,
-            mem: &dst_memory,
-        },
+        ExecArg::input(DNNL_ARG_SRC, &src_memory),
+        ExecArg::output(DNNL_ARG_DST, &mut dst_memory),
     ];
 
     let result = primitive.execute(&stream, args);

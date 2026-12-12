@@ -46,7 +46,7 @@ fn test_relu_forward_backward() {
     let a_buffer =
         AlignedBuffer::<f32>::zeroed(dst_md.get_size() / data_type_size(DataType::F32)).unwrap();
 
-    let dst_mem = Memory::new_with_user_buffer(engine.clone(), dst_md, a_buffer).unwrap();
+    let mut dst_mem = Memory::new_with_user_buffer(engine.clone(), dst_md, a_buffer).unwrap();
 
     let buffer = AlignedBuffer::new(&src_data).unwrap();
 
@@ -59,14 +59,8 @@ fn test_relu_forward_backward() {
         .execute(
             &stream,
             vec![
-                ExecArg {
-                    index: DNNL_ARG_SRC as i32,
-                    mem: &src_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_DST as i32,
-                    mem: &dst_mem,
-                },
+                ExecArg::input(DNNL_ARG_SRC, &src_mem),
+                ExecArg::output(DNNL_ARG_DST, &mut dst_mem),
             ],
         )
         .unwrap();
@@ -97,10 +91,10 @@ fn test_relu_forward_backward() {
     //    We'll define "diff_dst" as if the gradient from the next layer is all 1.0:
     //    shape = [2, 3], so all ones => [1,1,1,1,1,1].
     let diff_dst_data = AlignedBuffer::new(&vec![1.0f32; src_data.len()]).unwrap();
-    let diff_dst_md = src_mem.desc.clone_desc().unwrap();
+    let diff_dst_md = src_mem.desc().clone_desc().unwrap();
 
     //    We'll store the result of the backward pass (the gradient w.r.t src) in diff_src
-    let diff_src_md = src_mem.desc.clone_desc().unwrap();
+    let diff_src_md = src_mem.desc().clone_desc().unwrap();
 
     //    We also need a "forward hint descriptor", from the forward pass
 
@@ -108,7 +102,7 @@ fn test_relu_forward_backward() {
         alg_kind: Unary::RELU_USE_DST_FOR_BWD,
         diff_src_desc: diff_src_md.clone_desc().unwrap(),
         diff_dest_desc: diff_dst_md.clone_desc().unwrap(),
-        data_desc: dst_mem.desc.clone_desc().unwrap(), // "data_desc" is typically the forward data or forward dst
+        data_desc: dst_mem.desc().clone_desc().unwrap(), // "data_desc" is typically the forward data or forward dst
         alpha: 0.0,
         beta: 0.0,
         forward_hint_desc: fwd_prim.desc(),
@@ -125,7 +119,8 @@ fn test_relu_forward_backward() {
         AlignedBuffer::<f32>::zeroed(diff_src_md.get_size() / data_type_size(DataType::F32))
             .unwrap();
 
-    let diff_src_mem = Memory::new_with_user_buffer(engine.clone(), diff_src_md, a_buffer).unwrap();
+    let mut diff_src_mem =
+        Memory::new_with_user_buffer(engine.clone(), diff_src_md, a_buffer).unwrap();
 
     // 5c. Execute backward ReLU
     //
@@ -138,20 +133,11 @@ fn test_relu_forward_backward() {
             &stream,
             vec![
                 // "diff_dst" as input gradient
-                ExecArg {
-                    index: DNNL_ARG_DIFF_DST as i32,
-                    mem: &diff_dst_mem,
-                },
+                ExecArg::input(DNNL_ARG_DIFF_DST, &diff_dst_mem),
                 // "dst" from the forward pass if using *_USE_DST_FOR_BWD
-                ExecArg {
-                    index: DNNL_ARG_DST as i32,
-                    mem: &dst_mem,
-                },
+                ExecArg::input(DNNL_ARG_DST, &dst_mem),
                 // "diff_src" as output gradient (w.r.t. src)
-                ExecArg {
-                    index: DNNL_ARG_DIFF_SRC as i32,
-                    mem: &diff_src_mem,
-                },
+                ExecArg::output(DNNL_ARG_DIFF_SRC, &mut diff_src_mem),
             ],
         )
         .unwrap();

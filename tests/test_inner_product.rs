@@ -80,7 +80,7 @@ fn test_inner_product_nchw_to_nc_backprop() {
             .unwrap();
 
     let dst_buf = AlignedBuffer::new(&dst_data).unwrap();
-    let dst_mem =
+    let mut dst_mem =
         Memory::new_with_user_buffer(engine.clone(), dst_md.clone_desc().unwrap(), dst_buf)
             .unwrap();
 
@@ -103,22 +103,10 @@ fn test_inner_product_nchw_to_nc_backprop() {
         .execute(
             &stream,
             vec![
-                ExecArg {
-                    index: DNNL_ARG_SRC as i32,
-                    mem: &src_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_WEIGHTS as i32,
-                    mem: &weights_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_BIAS as i32,
-                    mem: &bias_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_DST as i32,
-                    mem: &dst_mem,
-                },
+                ExecArg::input(DNNL_ARG_SRC, &src_mem),
+                ExecArg::input(DNNL_ARG_WEIGHTS, &weights_mem),
+                ExecArg::input(DNNL_ARG_BIAS, &bias_mem),
+                ExecArg::output(DNNL_ARG_DST, &mut dst_mem),
             ],
         )
         .unwrap();
@@ -146,7 +134,7 @@ fn test_inner_product_nchw_to_nc_backprop() {
 
     // We'll store diff_weights in a new user buffer
     let diff_weights_buf = AlignedBuffer::<f32>::zeroed(weights_len).unwrap();
-    let diff_weights_mem = Memory::new_with_user_buffer(
+    let mut diff_weights_mem = Memory::new_with_user_buffer(
         engine.clone(),
         weights_md.clone_desc().unwrap(),
         diff_weights_buf,
@@ -155,7 +143,7 @@ fn test_inner_product_nchw_to_nc_backprop() {
 
     // We'll store diff_bias in a new user buffer
     let diff_bias_buf = AlignedBuffer::<f32>::zeroed(bias_len).unwrap();
-    let diff_bias_mem =
+    let mut diff_bias_mem =
         Memory::new_with_user_buffer(engine.clone(), bias_md.clone_desc().unwrap(), diff_bias_buf)
             .unwrap();
 
@@ -176,22 +164,10 @@ fn test_inner_product_nchw_to_nc_backprop() {
         .execute(
             &stream,
             vec![
-                ExecArg {
-                    index: DNNL_ARG_SRC as i32,
-                    mem: &src_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_DIFF_DST as i32,
-                    mem: &diff_dst_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_DIFF_WEIGHTS as i32,
-                    mem: &diff_weights_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_DIFF_BIAS as i32,
-                    mem: &diff_bias_mem,
-                },
+                ExecArg::input(DNNL_ARG_SRC, &src_mem),
+                ExecArg::input(DNNL_ARG_DIFF_DST, &diff_dst_mem),
+                ExecArg::output(DNNL_ARG_DIFF_WEIGHTS, &mut diff_weights_mem),
+                ExecArg::output(DNNL_ARG_DIFF_BIAS, &mut diff_bias_mem),
             ],
         )
         .unwrap();
@@ -217,7 +193,7 @@ fn test_inner_product_nchw_to_nc_backprop() {
     //       - diff_dst + the original weights.
     //    The shape is the same as src_dims: [N, IC, IH, IW].
     let diff_src_buf = AlignedBuffer::<f32>::zeroed(src_len).unwrap();
-    let diff_src_mem =
+    let mut diff_src_mem =
         Memory::new_with_user_buffer(engine.clone(), src_md.clone_desc().unwrap(), diff_src_buf)
             .unwrap();
 
@@ -237,18 +213,9 @@ fn test_inner_product_nchw_to_nc_backprop() {
         .execute(
             &stream,
             vec![
-                ExecArg {
-                    index: DNNL_ARG_DIFF_DST as i32,
-                    mem: &diff_dst_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_WEIGHTS as i32,
-                    mem: &weights_mem,
-                },
-                ExecArg {
-                    index: DNNL_ARG_DIFF_SRC as i32,
-                    mem: &diff_src_mem,
-                },
+                ExecArg::input(DNNL_ARG_DIFF_DST, &diff_dst_mem),
+                ExecArg::input(DNNL_ARG_WEIGHTS, &weights_mem),
+                ExecArg::output(DNNL_ARG_DIFF_SRC, &mut diff_src_mem),
             ],
         )
         .unwrap();
