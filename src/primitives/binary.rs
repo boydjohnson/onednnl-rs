@@ -1,14 +1,11 @@
 use {
     crate::{
+        engine::Engine,
+        error::{check, DnnlError},
         memory::descriptor::MemoryDescriptor,
-        primitive::{
-            attributes::PrimitiveAttributes, config::PrimitiveConfig,
-            descriptor::PrimitiveDescriptor, Forward, Operation, OperationType,
-            PropForwardInference, PropType,
-        },
+        primitive::{attributes::PrimitiveAttributes, config::PrimitiveConfig},
     },
-    onednnl_sys::{dnnl_alg_kind_t, dnnl_binary_primitive_desc_create, dnnl_status_t},
-    std::marker::PhantomData,
+    onednnl_sys::{dnnl_alg_kind_t, dnnl_binary_primitive_desc_create, dnnl_primitive_desc_t},
 };
 
 pub struct ForwardBinaryConfig {
@@ -19,21 +16,10 @@ pub struct ForwardBinaryConfig {
     pub attr: PrimitiveAttributes,
 }
 
-impl<'a> PrimitiveConfig<'a, Forward, PropForwardInference> for ForwardBinaryConfig {
-    fn create_primitive_desc(
-        self,
-        engine: std::sync::Arc<crate::engine::Engine>,
-    ) -> Result<
-        crate::primitive::descriptor::PrimitiveDescriptor<
-            'a,
-            Forward,
-            PropForwardInference,
-            ForwardBinaryConfig,
-        >,
-        crate::error::DnnlError,
-    > {
+impl PrimitiveConfig for ForwardBinaryConfig {
+    fn create_primitive_desc(&self, engine: &Engine) -> Result<dnnl_primitive_desc_t, DnnlError> {
         let mut handle = std::ptr::null_mut();
-        let status = unsafe {
+        check(unsafe {
             dnnl_binary_primitive_desc_create(
                 &mut handle,
                 engine.handle,
@@ -43,20 +29,8 @@ impl<'a> PrimitiveConfig<'a, Forward, PropForwardInference> for ForwardBinaryCon
                 self.dst_desc.handle,
                 self.attr.handle,
             )
-        };
-
-        if status == dnnl_status_t::dnnl_success {
-            Ok(PrimitiveDescriptor {
-                handle,
-                config: self,
-
-                _marker_a: PhantomData,
-                _marker_d: PhantomData,
-                _marker_p: PhantomData,
-            })
-        } else {
-            Err(status.into())
-        }
+        })?;
+        Ok(handle)
     }
 }
 
@@ -75,14 +49,4 @@ impl Binary {
     pub const MUL: dnnl_alg_kind_t::Type = dnnl_alg_kind_t::dnnl_binary_mul;
     pub const NE: dnnl_alg_kind_t::Type = dnnl_alg_kind_t::dnnl_binary_ne;
     pub const SUB: dnnl_alg_kind_t::Type = dnnl_alg_kind_t::dnnl_binary_sub;
-}
-
-pub struct ForwardBinary<P: PropType<Forward>> {
-    pub prop_type: P,
-}
-
-impl Operation<'_, Forward, PropForwardInference> for ForwardBinary<PropForwardInference> {
-    const TYPE: OperationType = OperationType::Binary;
-
-    type OperationConfig = ForwardBinaryConfig;
 }

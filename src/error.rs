@@ -1,5 +1,14 @@
 use {onednnl_sys::dnnl_status_t, std::fmt::Display};
 
+/// `Ok(())` for `dnnl_success`, otherwise the matching [`DnnlError`].
+pub(crate) fn check(status: dnnl_status_t::Type) -> Result<(), DnnlError> {
+    if status == dnnl_status_t::dnnl_success {
+        Ok(())
+    } else {
+        Err(status.into())
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum DnnlError {
     InvalidArguments,

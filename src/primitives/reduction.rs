@@ -1,14 +1,11 @@
 use {
     crate::{
+        engine::Engine,
+        error::{check, DnnlError},
         memory::descriptor::MemoryDescriptor,
-        primitive::{
-            attributes::PrimitiveAttributes, config::PrimitiveConfig,
-            descriptor::PrimitiveDescriptor, Forward, Operation, OperationType,
-            PropForwardInference,
-        },
+        primitive::{attributes::PrimitiveAttributes, config::PrimitiveConfig},
     },
-    onednnl_sys::{dnnl_alg_kind_t, dnnl_reduction_primitive_desc_create, dnnl_status_t},
-    std::marker::PhantomData,
+    onednnl_sys::{dnnl_alg_kind_t, dnnl_primitive_desc_t, dnnl_reduction_primitive_desc_create},
 };
 
 pub struct ForwardReductionConfig {
@@ -20,21 +17,10 @@ pub struct ForwardReductionConfig {
     pub attr: PrimitiveAttributes,
 }
 
-impl<'a> PrimitiveConfig<'a, Forward, PropForwardInference> for ForwardReductionConfig {
-    fn create_primitive_desc(
-        self,
-        engine: std::sync::Arc<crate::engine::Engine>,
-    ) -> Result<
-        crate::primitive::descriptor::PrimitiveDescriptor<
-            'a,
-            Forward,
-            PropForwardInference,
-            ForwardReductionConfig,
-        >,
-        crate::error::DnnlError,
-    > {
+impl PrimitiveConfig for ForwardReductionConfig {
+    fn create_primitive_desc(&self, engine: &Engine) -> Result<dnnl_primitive_desc_t, DnnlError> {
         let mut handle = std::ptr::null_mut();
-        let status = unsafe {
+        check(unsafe {
             dnnl_reduction_primitive_desc_create(
                 &mut handle,
                 engine.handle,
@@ -45,20 +31,8 @@ impl<'a> PrimitiveConfig<'a, Forward, PropForwardInference> for ForwardReduction
                 self.eps,
                 self.attr.handle,
             )
-        };
-
-        if status == dnnl_status_t::dnnl_success {
-            Ok(PrimitiveDescriptor {
-                handle,
-                config: self,
-
-                _marker_a: PhantomData,
-                _marker_d: PhantomData,
-                _marker_p: PhantomData,
-            })
-        } else {
-            Err(status.into())
-        }
+        })?;
+        Ok(handle)
     }
 }
 
@@ -76,14 +50,4 @@ impl Reduction {
         dnnl_alg_kind_t::dnnl_reduction_norm_lp_power_p_max;
     pub const NORM_LP_POWER_P_SUM: dnnl_alg_kind_t::Type =
         dnnl_alg_kind_t::dnnl_reduction_norm_lp_power_p_sum;
-}
-
-pub struct ForwardReduction {
-    pub prop_type: PropForwardInference,
-}
-
-impl Operation<'_, Forward, PropForwardInference> for ForwardReduction {
-    const TYPE: OperationType = OperationType::Reduction;
-
-    type OperationConfig = ForwardReductionConfig;
 }

@@ -8,13 +8,11 @@ use {
             format_tag::{abc, abcd, x},
             Memory,
         },
-        primitive::{
-            attributes::PrimitiveAttributes, ExecArg, Forward, Primitive, PropForwardInference,
-        },
+        primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive},
         primitives::{
-            binary::{Binary, ForwardBinary, ForwardBinaryConfig},
-            matmul::{ForwardMatMul, ForwardMatMulConfig},
-            reduction::{ForwardReduction, ForwardReductionConfig, Reduction},
+            binary::{Binary, ForwardBinaryConfig},
+            matmul::ForwardMatMulConfig,
+            reduction::{ForwardReductionConfig, Reduction},
         },
         stream::Stream,
     },
@@ -29,9 +27,9 @@ use {
 pub fn test_smoke_binary_add() {
     let engine = Engine::new(Engine::CPU, 0).unwrap();
 
-    let src0_desc = MemoryDescriptor::new::<1, x>([3], dnnl_f32).unwrap();
-    let src1_desc = MemoryDescriptor::new::<1, x>([3], dnnl_f32).unwrap();
-    let dst_desc = MemoryDescriptor::new::<1, x>([3], dnnl_f32).unwrap();
+    let src0_desc = MemoryDescriptor::new([3], dnnl_f32, x).unwrap();
+    let src1_desc = MemoryDescriptor::new([3], dnnl_f32, x).unwrap();
+    let dst_desc = MemoryDescriptor::new([3], dnnl_f32, x).unwrap();
 
     let binary_config = ForwardBinaryConfig {
         alg_kind: Binary::ADD,
@@ -42,12 +40,9 @@ pub fn test_smoke_binary_add() {
     };
 
     // Create the primitive
-    let primitive = Primitive::<_, PropForwardInference, _>::new::<ForwardBinary<_>>(
-        binary_config,
-        engine.clone(),
-    );
+    let primitive = Primitive::new(binary_config, engine.clone());
     assert!(primitive.is_ok());
-    let mut primitive = primitive.unwrap();
+    let primitive = primitive.unwrap();
 
     let s0_buffer = AlignedBuffer::new(&[4.0f32, 5.0, 6.0]).unwrap().into();
 
@@ -103,11 +98,11 @@ pub fn test_smoke_matmul() {
 
     // Create MemoryDescriptors with specific format tags instead of AnyFormat
     // Assuming 'Abc' is a predefined format tag in your implementation
-    let src_desc = MemoryDescriptor::new::<3, abc>(src_shape, DataType::F32)
+    let src_desc = MemoryDescriptor::new(src_shape, DataType::F32, abc)
         .expect("Failed to create src memory descriptor");
-    let weights_desc = MemoryDescriptor::new::<3, abc>(weights_shape, DataType::F32)
+    let weights_desc = MemoryDescriptor::new(weights_shape, DataType::F32, abc)
         .expect("Failed to create weights memory descriptor");
-    let dst_desc = MemoryDescriptor::new::<3, abc>(dst_shape, DataType::F32)
+    let dst_desc = MemoryDescriptor::new(dst_shape, DataType::F32, abc)
         .expect("Failed to create destination memory descriptor");
 
     // Step 3: Allocate Aligned Buffers
@@ -123,7 +118,7 @@ pub fn test_smoke_matmul() {
             .expect("Failed to allocate output buffer")
             .into();
 
-    let zero_bias_desc = MemoryDescriptor::new::<3, abc>([1, 2, 2], DataType::F32).unwrap();
+    let zero_bias_desc = MemoryDescriptor::new([1, 2, 2], DataType::F32, abc).unwrap();
 
     // Step 4: Configure the MatMul Operation
     // Set up ForwardMatMulConfig with references to the memory descriptors
@@ -137,11 +132,8 @@ pub fn test_smoke_matmul() {
 
     // Step 5: Create and Configure the MatMul Primitive
     // Instantiate the matmul primitive using the configuration
-    let mut primitive = Primitive::<_, PropForwardInference, _>::new::<ForwardMatMul<_>>(
-        matmul_config,
-        engine.clone(),
-    )
-    .expect("Failed to create MatMul primitive");
+    let primitive =
+        Primitive::new(matmul_config, engine.clone()).expect("Failed to create MatMul primitive");
 
     // Step 6: Create Memory Objects
     // Wrap the buffers into oneDNN Memory objects
@@ -211,7 +203,7 @@ pub fn test_smoke_matmul() {
 
 #[test]
 pub fn test_smoke_memory_desc() {
-    let md = MemoryDescriptor::new::<4, abcd>([1, 3, 228, 228], dnnl_f32).unwrap();
+    let md = MemoryDescriptor::new([1, 3, 228, 228], dnnl_f32, abcd).unwrap();
 
     let ndims = md.query::<NDimsQuery>().unwrap();
     println!("Number of dimensions: {}", ndims);
@@ -231,8 +223,8 @@ pub fn test_smoke_memory_desc() {
 pub fn test_reduction_smoke() {
     let engine = Engine::new(Engine::CPU, 0).unwrap();
 
-    let src_desc = MemoryDescriptor::new::<1, x>([3], dnnl_f32).unwrap();
-    let dst_desc = MemoryDescriptor::new::<1, x>([1], dnnl_f32).unwrap();
+    let src_desc = MemoryDescriptor::new([3], dnnl_f32, x).unwrap();
+    let dst_desc = MemoryDescriptor::new([1], dnnl_f32, x).unwrap();
 
     let reduction_config = ForwardReductionConfig {
         alg_kind: Reduction::SUM,
@@ -244,11 +236,9 @@ pub fn test_reduction_smoke() {
     };
 
     // Create the primitive
-    let primitive = Primitive::<Forward, PropForwardInference, ForwardReductionConfig>::new::<
-        ForwardReduction,
-    >(reduction_config, engine.clone());
+    let primitive = Primitive::new(reduction_config, engine.clone());
     assert!(primitive.is_ok());
-    let mut primitive = primitive.unwrap();
+    let primitive = primitive.unwrap();
 
     let src_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap().into();
 
