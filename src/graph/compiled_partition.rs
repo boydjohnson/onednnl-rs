@@ -29,10 +29,19 @@ impl CompiledPartition {
         Ok(CompiledPartition { handle, partition })
     }
 
+    /// Runs the partition on `stream`.
+    ///
+    /// Inputs and outputs are references, so the same tensor can be the output
+    /// of one partition and the input of the next; a tensor can't be both an
+    /// input and an output of one call.
+    ///
+    /// The work may still be running when this returns (on a GPU, or an
+    /// out-of-order stream). Call [`Stream::wait`] before reading, changing or
+    /// dropping any of these tensors.
     pub fn execute(
         &self,
         stream: &Stream,
-        inputs: &[Tensor<'_>],
+        inputs: &[&Tensor<'_>],
         outputs: &[&mut Tensor<'_>],
     ) -> Result<(), DnnlError> {
         // Collect the input tensor handles into a vector. This ensures the collection

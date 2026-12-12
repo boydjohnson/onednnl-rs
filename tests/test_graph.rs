@@ -14,9 +14,12 @@ use {
         stream::Stream,
     },
     onednnl_sys::{
-        dnnl_data_type_t::dnnl_f32, dnnl_fpmath_mode_t,
+        dnnl_data_type_t::dnnl_f32,
+        dnnl_fpmath_mode_t,
         dnnl_graph_layout_type_t::dnnl_graph_layout_type_strided,
-        dnnl_graph_partition_policy_t::dnnl_graph_partition_policy_fusion,
+        dnnl_graph_partition_policy_t::{
+            dnnl_graph_partition_policy_debug, dnnl_graph_partition_policy_fusion,
+        },
         dnnl_graph_tensor_property_t::dnnl_graph_tensor_property_variable,
     },
     std::{collections::HashMap, sync::Arc},
@@ -64,38 +67,35 @@ fn run_single_partition(
     let out_ports = partition.get_output_ports().unwrap();
     let compiled = partition.compile(engine).unwrap();
 
-    let mut by_id: HashMap<usize, Tensor> = inputs
-        .iter_mut()
-        .map(|(id, data)| {
-            let port = compiled.query_logical_tensor(*id).unwrap();
-            (*id, Tensor::new(&port, engine, data).unwrap())
-        })
-        .collect();
+    // Inputs own their data; tensors are passed to `execute` by reference.
     let input_tensors: Vec<Tensor> = in_ports
         .iter()
-        .map(|port| by_id.remove(&port.id()).unwrap())
-        .collect();
-
-    let out_ports: Vec<LogicalTensor> = out_ports
-        .iter()
-        .map(|port| compiled.query_logical_tensor(port.id()).unwrap())
+        .map(|port| {
+            let data = inputs.remove(&port.id()).unwrap();
+            let port = compiled.query_logical_tensor(port.id()).unwrap();
+            Tensor::from_vec(&port, engine, data).unwrap()
+        })
         .collect();
     let mut output_tensors: Vec<Tensor> = out_ports
         .iter()
-        .map(|port| Tensor::new_library_allocated(port, engine).unwrap())
+        .map(|port| {
+            let port = compiled.query_logical_tensor(port.id()).unwrap();
+            Tensor::zeroed(&port, engine).unwrap()
+        })
         .collect();
 
     let stream = Stream::new(Arc::clone(engine)).unwrap();
+    let input_refs: Vec<&Tensor> = input_tensors.iter().collect();
     let output_refs: Vec<&mut Tensor> = output_tensors.iter_mut().collect();
     compiled
-        .execute(&stream, &input_tensors, &output_refs)
+        .execute(&stream, &input_refs, &output_refs)
         .unwrap();
     stream.wait().unwrap();
 
     out_ports
         .iter()
-        .zip(&output_tensors)
-        .map(|(port, tensor)| (port.id(), tensor.to_vec().unwrap()))
+        .zip(output_tensors)
+        .map(|(port, tensor)| (port.id(), tensor.into_vec()))
         .collect()
 }
 
@@ -338,7 +338,7 @@ fn compiled_matmul(engine: &Arc<Engine>) -> onednnl::graph::compiled_partition::
 }
 
 #[test]
-fn test_graph_output_into_user_buffer() {
+fn test_graph_borrowed_tensors() {
     let engine = Engine::new(Engine::CPU, 0).unwrap();
     let compiled = compiled_matmul(&engine);
 
@@ -346,21 +346,17 @@ fn test_graph_output_into_user_buffer() {
     let mut b = vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0];
     let mut out = vec![0.0f32; 4];
     {
-        let inputs = [
-            Tensor::new(&compiled.query_logical_tensor(0).unwrap(), &engine, &mut a).unwrap(),
-            Tensor::new(&compiled.query_logical_tensor(1).unwrap(), &engine, &mut b).unwrap(),
-        ];
-        let mut dst = Tensor::new(
-            &compiled.query_logical_tensor(2).unwrap(),
-            &engine,
-            &mut out,
-        )
-        .unwrap();
-        assert_eq!(dst.len(), 4);
+        let lt_a = compiled.query_logical_tensor(0).unwrap();
+        let lt_b = compiled.query_logical_tensor(1).unwrap();
+        let lt_out = compiled.query_logical_tensor(2).unwrap();
+        let a = Tensor::from_mut_slice(&lt_a, &engine, &mut a).unwrap();
+        let b = Tensor::from_mut_slice(&lt_b, &engine, &mut b).unwrap();
+        let mut dst = Tensor::from_mut_slice(&lt_out, &engine, &mut out).unwrap();
 
         let stream = Stream::new(engine.clone()).unwrap();
-        compiled.execute(&stream, &inputs, &[&mut dst]).unwrap();
+        compiled.execute(&stream, &[&a, &b], &[&mut dst]).unwrap();
         stream.wait().unwrap();
+        assert_close(dst.as_slice(), &[58.0, 64.0, 139.0, 154.0]);
     }
 
     // The tensors borrowed `out` mutably; once they're gone it can be read.
@@ -368,32 +364,141 @@ fn test_graph_output_into_user_buffer() {
 }
 
 #[test]
+fn test_graph_library_allocated_output() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+    let compiled = compiled_matmul(&engine);
+
+    let a = Tensor::from_vec(
+        &compiled.query_logical_tensor(0).unwrap(),
+        &engine,
+        vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+    )
+    .unwrap();
+    let b = Tensor::from_vec(
+        &compiled.query_logical_tensor(1).unwrap(),
+        &engine,
+        vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0],
+    )
+    .unwrap();
+    let mut dst =
+        Tensor::new_library_allocated(&compiled.query_logical_tensor(2).unwrap(), &engine).unwrap();
+
+    let stream = Stream::new(engine.clone()).unwrap();
+    compiled.execute(&stream, &[&a, &b], &[&mut dst]).unwrap();
+    stream.wait().unwrap();
+
+    assert_close(dst.as_slice(), &[58.0, 64.0, 139.0, 154.0]);
+    assert_close(&dst.into_vec(), &[58.0, 64.0, 139.0, 154.0]);
+}
+
+#[test]
+fn test_graph_chains_partitions_through_one_tensor() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+    let mut graph = OneDNNGraph::new(Engine::CPU).unwrap();
+
+    let matmul = MatMulOpBuilder::new(0)
+        .required(MatMulAttrs {
+            transpose_a: false,
+            transpose_b: false,
+        })
+        .with_input(lt(0, &[2, 3]))
+        .with_input(lt(1, &[3, 2]))
+        .with_output(lt(2, &[2, 2]))
+        .build("matmul")
+        .unwrap();
+    let clamp = ClampOpBuilder::new(1)
+        .required(ClampAttrs {
+            min: 60.0,
+            max: 150.0,
+        })
+        .with_input(lt(2, &[2, 2]))
+        .with_output(lt(3, &[2, 2]))
+        .build("clamp")
+        .unwrap();
+    graph.add_op(matmul).unwrap();
+    graph.add_op(clamp).unwrap();
+    graph.finalize().unwrap();
+
+    // The debug policy puts each op in its own partition.
+    graph.filter(dnnl_graph_partition_policy_debug).unwrap();
+    let partitions = graph.get_partitions().unwrap();
+    assert_eq!(partitions.len(), 2);
+    let (matmul, clamp): (Vec<_>, Vec<_>) = partitions.into_iter().partition(|p| {
+        p.get_input_ports()
+            .unwrap()
+            .iter()
+            .any(|port| port.id() == 0)
+    });
+    let matmul = matmul.into_iter().next().unwrap().compile(&engine).unwrap();
+    let clamp = clamp.into_iter().next().unwrap().compile(&engine).unwrap();
+
+    let a = Tensor::from_vec(
+        &matmul.query_logical_tensor(0).unwrap(),
+        &engine,
+        vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+    )
+    .unwrap();
+    let b = Tensor::from_vec(
+        &matmul.query_logical_tensor(1).unwrap(),
+        &engine,
+        vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0],
+    )
+    .unwrap();
+    let mut middle = Tensor::zeroed(&matmul.query_logical_tensor(2).unwrap(), &engine).unwrap();
+    let mut out = Tensor::zeroed(&clamp.query_logical_tensor(3).unwrap(), &engine).unwrap();
+
+    let stream = Stream::new(engine.clone()).unwrap();
+    matmul.execute(&stream, &[&a, &b], &[&mut middle]).unwrap();
+    clamp.execute(&stream, &[&middle], &[&mut out]).unwrap();
+    stream.wait().unwrap();
+
+    assert_close(middle.as_slice(), &[58.0, 64.0, 139.0, 154.0]);
+    assert_close(out.as_slice(), &[60.0, 64.0, 139.0, 150.0]);
+}
+
+#[test]
+fn test_tensor_owned_data() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+
+    // `from_vec` keeps the whole vec; the tensor sees the first 6 values.
+    let data = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let mut tensor = Tensor::from_vec(&lt(0, &[2, 3]), &engine, data).unwrap();
+    assert_eq!(tensor.len(), 6);
+    assert_eq!(tensor.as_slice(), &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+
+    tensor.as_mut_slice()[5] = 60.0;
+    assert_eq!(tensor.into_vec(), vec![1.0, 2.0, 3.0, 4.0, 5.0, 60.0, 7.0]);
+
+    let zeroed = Tensor::zeroed(&lt(1, &[3]), &engine).unwrap();
+    assert_eq!(zeroed.as_slice(), &[0.0, 0.0, 0.0]);
+}
+
+#[test]
 fn test_tensor_rejects_short_buffer() {
     let engine = Engine::new(Engine::CPU, 0).unwrap();
-    let mut data = vec![0.0f32; 5];
 
     assert_eq!(
-        Tensor::new(&lt(0, &[2, 3]), &engine, &mut data).err(),
+        Tensor::from_vec(&lt(0, &[2, 3]), &engine, vec![0.0; 5]).err(),
+        Some(DnnlError::InvalidArguments)
+    );
+
+    let mut data = vec![0.0f32; 5];
+    assert_eq!(
+        Tensor::from_mut_slice(&lt(0, &[2, 3]), &engine, &mut data).err(),
         Some(DnnlError::InvalidArguments)
     );
 }
 
 #[test]
-fn test_tensor_read_is_bounds_checked() {
+fn test_tensor_borrowed_view_is_tensor_length() {
     let engine = Engine::new(Engine::CPU, 0).unwrap();
     let mut data = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
-    let tensor = Tensor::new(&lt(0, &[2, 3]), &engine, &mut data).unwrap();
+    let mut tensor = Tensor::from_mut_slice(&lt(0, &[2, 3]), &engine, &mut data).unwrap();
 
-    // The buffer is longer than the tensor; only the tensor's 6 values count.
     assert_eq!(tensor.len(), 6);
-    assert_eq!(tensor.to_vec().unwrap(), vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    assert_eq!(tensor.get_data_handle(2).unwrap(), vec![1.0, 2.0]);
-    assert_eq!(
-        tensor.get_data_handle(7).err(),
-        Some(DnnlError::InvalidArguments)
-    );
+    tensor.as_mut_slice()[0] = 10.0;
+    assert_eq!(tensor.as_slice(), &[10.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(tensor.into_vec(), vec![10.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
 
-    let library = Tensor::new_library_allocated(&lt(1, &[3]), &engine).unwrap();
-    assert_eq!(library.len(), 3);
-    assert!(library.get_data_handle(4).is_err());
+    assert_eq!(data, vec![10.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
 }
