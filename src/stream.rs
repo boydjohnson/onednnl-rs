@@ -7,6 +7,36 @@ use {
     std::sync::Arc,
 };
 
+/// A oneDNN stream: the context primitives and compiled partitions run in.
+///
+/// A stream is `Send` but not `Sync`: oneDNN doesn't promise that several
+/// threads can run work on one stream at once, so each thread uses its own.
+/// Streams are cheap to create, and since `execute` waits for the stream,
+/// sharing one would only make threads wait on each other's work.
+///
+/// ```
+/// use onednnl::{engine::Engine, stream::Stream};
+///
+/// let engine = Engine::new(Engine::CPU, 0).unwrap();
+/// let stream = Stream::new(engine.clone()).unwrap();
+/// // Moving a stream to another thread is fine.
+/// std::thread::spawn(move || stream.wait().unwrap())
+///     .join()
+///     .unwrap();
+/// ```
+///
+/// Sharing one between threads isn't:
+///
+/// ```compile_fail,E0277
+/// use onednnl::{engine::Engine, stream::Stream};
+///
+/// let engine = Engine::new(Engine::CPU, 0).unwrap();
+/// let stream = Stream::new(engine).unwrap();
+/// std::thread::scope(|scope| {
+///     scope.spawn(|| stream.wait().unwrap());
+///     scope.spawn(|| stream.wait().unwrap());
+/// });
+/// ```
 #[derive(Debug)]
 pub struct Stream {
     pub(crate) handle: dnnl_stream_t,
@@ -83,5 +113,6 @@ impl Drop for Stream {
     }
 }
 
-unsafe impl Sync for Stream {}
+// oneDNN streams can be used from a thread other than the one that created
+// them. They aren't `Sync`: see the type's docs.
 unsafe impl Send for Stream {}
