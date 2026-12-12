@@ -32,8 +32,8 @@ impl CompiledPartition {
     pub fn execute(
         &self,
         stream: &Stream,
-        inputs: &[Tensor],
-        outputs: &[&mut Tensor],
+        inputs: &[Tensor<'_>],
+        outputs: &[&mut Tensor<'_>],
     ) -> Result<(), DnnlError> {
         // Collect the input tensor handles into a vector. This ensures the collection
         // of pointers has a stable memory location that lives long enough for the C call.
