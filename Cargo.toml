@@ -9,10 +9,13 @@ description = "high-level bindings to oneDNN Deep Learning library"
 
 [dependencies]
 onednnl-sys = "0.0.1"
+half = { version = "2", optional = true }
 
 [features]
 default = []
 bindings = ["onednnl-sys/bindings"]
+# `half::f16` and `half::bf16` graph tensors.
+half = ["dep:half"]
 
 [package.metadata.docs.rs]
-features = ["bindings"]
+features = ["bindings", "half"]

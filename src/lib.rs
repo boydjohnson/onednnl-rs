@@ -1,3 +1,4 @@
+pub mod element;
 pub mod engine;
 pub mod error;
 pub mod graph;

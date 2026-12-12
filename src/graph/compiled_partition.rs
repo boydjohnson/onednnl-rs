@@ -11,9 +11,10 @@ use {
         stream::Stream,
     },
     onednnl_sys::{
-        dnnl_graph_compiled_partition_create, dnnl_graph_compiled_partition_destroy,
-        dnnl_graph_compiled_partition_execute, dnnl_graph_compiled_partition_query_logical_tensor,
-        dnnl_graph_compiled_partition_t, dnnl_status_t,
+        dnnl_data_type_t, dnnl_graph_compiled_partition_create,
+        dnnl_graph_compiled_partition_destroy, dnnl_graph_compiled_partition_execute,
+        dnnl_graph_compiled_partition_query_logical_tensor, dnnl_graph_compiled_partition_t,
+        dnnl_status_t,
     },
 };
 
@@ -26,15 +27,17 @@ pub struct CompiledPartition {
     outputs: Vec<Port>,
 }
 
-/// A compiled port: its logical tensor id and size in bytes.
+/// A compiled port: its logical tensor id, data type and size in bytes.
 struct Port {
     id: usize,
+    data_type: dnnl_data_type_t::Type,
     bytes: usize,
 }
 
-/// Checks that `tensors` match `ports` one to one: same id, and a buffer at
-/// least as large as the port. oneDNN matches tensors to ports by position and
-/// doesn't check sizes, so without this a small buffer would be overrun.
+/// Checks that `tensors` match `ports` one to one: same id, same data type, and
+/// a buffer at least as large as the port. oneDNN matches tensors to ports by
+/// position and checks neither type nor size, so without this a small buffer
+/// would be overrun and a mistyped one silently misread.
 fn check_tensors<'t>(
     ports: &[Port],
     tensors: impl ExactSizeIterator<Item = &'t Tensor<'t>>,
@@ -43,7 +46,13 @@ fn check_tensors<'t>(
         return Err(DnnlError::InvalidArguments);
     }
     for (port, tensor) in ports.iter().zip(tensors) {
-        if tensor.id != port.id || tensor.capacity_bytes < port.bytes {
+        if tensor.id != port.id {
+            return Err(DnnlError::InvalidArguments);
+        }
+        if tensor.data_type != port.data_type {
+            return Err(DnnlError::InvalidDataType);
+        }
+        if tensor.capacity_bytes < port.bytes {
             return Err(DnnlError::InvalidArguments);
         }
     }
@@ -75,6 +84,7 @@ impl CompiledPartition {
             let compiled = self.query_logical_tensor(lt.id())?;
             Ok(Port {
                 id: lt.id(),
+                data_type: compiled.handle.data_type,
                 bytes: mem_size(&compiled)?,
             })
         };
@@ -88,9 +98,10 @@ impl CompiledPartition {
     /// Runs the partition on `stream`.
     ///
     /// `inputs` and `outputs` must match the partition's input and output ports
-    /// in order, with the same logical tensor ids and buffers at least as large
-    /// as the compiled ports need; otherwise this returns
-    /// [`DnnlError::InvalidArguments`] without running anything.
+    /// in order, with the same logical tensor ids and data types, and buffers at
+    /// least as large as the compiled ports need. Otherwise this returns
+    /// [`DnnlError::InvalidDataType`] for a data type mismatch, or
+    /// [`DnnlError::InvalidArguments`], without running anything.
     ///
     /// Inputs and outputs are references, so the same tensor can be the output
     /// of one partition and the input of the next; a tensor can't be both an

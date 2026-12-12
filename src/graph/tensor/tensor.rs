@@ -1,23 +1,20 @@
 use {
     crate::{
+        element::{with_element_type, Element},
         engine,
         error::{check, DnnlError},
         graph::tensor::logical::LogicalTensor,
-        memory::DNNL_MEMORY_ALLOCATE,
+        memory::{data_type_size, DNNL_MEMORY_ALLOCATE},
     },
     onednnl_sys::{
         dnnl_data_type_t, dnnl_graph_layout_type_t, dnnl_graph_logical_tensor_get_mem_size,
         dnnl_graph_tensor_create, dnnl_graph_tensor_destroy, dnnl_graph_tensor_get_data_handle,
         dnnl_graph_tensor_t,
     },
-    std::{marker::PhantomData, os::raw::c_void},
+    std::{any::Any, fmt, marker::PhantomData, mem::size_of, os::raw::c_void},
 };
 
-/// A graph tensor: an `f32` logical tensor bound to a buffer of `f32`s.
-///
-/// The logical tensor must have known dims and a strided or opaque layout;
-/// otherwise the constructors return [`DnnlError::InvalidArguments`] (or
-/// [`DnnlError::InvalidDataType`] for a type other than `f32`).
+/// A graph tensor: a logical tensor bound to a buffer.
 ///
 /// The buffer is one of:
 /// - owned by the tensor: [`Tensor::from_vec`] and [`Tensor::zeroed`], giving
@@ -27,13 +24,20 @@ use {
 /// - allocated and freed by oneDNN: [`Tensor::new_library_allocated`], also a
 ///   `Tensor<'static>`.
 ///
-/// Read or change the data with [`as_slice`](Tensor::as_slice) and
-/// [`as_mut_slice`](Tensor::as_mut_slice). The same tensor can be the output
-/// of one partition and the input of the next.
+/// A tensor isn't generic over its element type, so one
+/// [`execute`](crate::graph::compiled_partition::CompiledPartition::execute)
+/// call can mix data types (say `u8` activations and `f32` scales). The typed
+/// constructors and views take an [`Element`] type and check it against the
+/// logical tensor's data type, returning [`DnnlError::InvalidDataType`] on a
+/// mismatch.
+///
+/// The logical tensor must have known dims and a strided or opaque layout;
+/// otherwise the constructors return [`DnnlError::InvalidArguments`].
 ///
 /// ```
 /// use onednnl::{
 ///     engine::Engine,
+///     error::DnnlError,
 ///     graph::tensor::{logical::LogicalTensor, tensor::Tensor},
 ///     onednnl_sys::{
 ///         dnnl_data_type_t::dnnl_f32, dnnl_graph_layout_type_t::dnnl_graph_layout_type_strided,
@@ -51,10 +55,14 @@ use {
 /// )
 /// .unwrap();
 ///
-/// let mut tensor = Tensor::from_vec(&lt, &engine, vec![1.0, 2.0, 3.0]).unwrap();
-/// tensor.as_mut_slice()[0] = 10.0;
-/// assert_eq!(tensor.as_slice(), &[10.0, 2.0, 3.0]);
-/// assert_eq!(tensor.into_vec(), vec![10.0, 2.0, 3.0]);
+/// let mut tensor = Tensor::from_vec(&lt, &engine, vec![1.0f32, 2.0, 3.0]).unwrap();
+/// tensor.as_mut_slice::<f32>().unwrap()[0] = 10.0;
+/// assert_eq!(tensor.as_slice::<f32>().unwrap(), &[10.0, 2.0, 3.0]);
+/// assert_eq!(
+///     tensor.as_slice::<i32>().err(),
+///     Some(DnnlError::InvalidDataType)
+/// );
+/// assert_eq!(tensor.into_vec::<f32>().unwrap(), vec![10.0, 2.0, 3.0]);
 /// ```
 ///
 /// A borrowing tensor can't outlive its buffer:
@@ -117,25 +125,37 @@ use {
 pub struct Tensor<'a> {
     pub(crate) handle: dnnl_graph_tensor_t,
     /// Start of the buffer oneDNN reads and writes.
-    ptr: *mut f32,
-    /// Number of `f32`s the logical tensor takes.
-    len: usize,
+    ptr: *mut u8,
+    /// Bytes the logical tensor takes.
+    bytes: usize,
     /// Id of the logical tensor, checked against the partition's port.
     pub(crate) id: usize,
-    /// Size of the buffer at `ptr`, in bytes; at least `len` `f32`s.
+    /// Data type of the logical tensor, checked against views and ports.
+    pub(crate) data_type: dnnl_data_type_t::Type,
+    /// Size of the buffer at `ptr`, in bytes; at least `bytes`.
     pub(crate) capacity_bytes: usize,
     storage: Storage,
-    _data: PhantomData<&'a mut [f32]>,
+    _data: PhantomData<&'a mut [u8]>,
 }
 
-#[derive(Debug)]
 enum Storage {
-    /// `ptr` points into this vec's heap buffer, which doesn't move with it.
-    Owned(Vec<f32>),
+    /// A `Vec<T>` for the [`Element`] type `T` of the tensor's data type;
+    /// `ptr` points into its heap buffer, which doesn't move with it.
+    Owned(Box<dyn Any>),
     /// `ptr` is a caller's buffer, borrowed for `'a`.
     Borrowed,
     /// oneDNN allocated `ptr` and frees it with the handle.
     Library,
+}
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Storage::Owned(_) => "Owned",
+            Storage::Borrowed => "Borrowed",
+            Storage::Library => "Library",
+        })
+    }
 }
 
 /// The bytes `logical_tensor` takes in memory.
@@ -162,17 +182,12 @@ pub(crate) fn mem_size(logical_tensor: &LogicalTensor) -> Result<usize, DnnlErro
     Ok(bytes)
 }
 
-/// The number of `f32`s an `f32` `logical_tensor` takes.
-fn f32_len(logical_tensor: &LogicalTensor) -> Result<usize, DnnlError> {
-    if logical_tensor.handle.data_type != dnnl_data_type_t::dnnl_f32 {
-        return Err(DnnlError::InvalidDataType);
+fn check_element<T: Element>(logical_tensor: &LogicalTensor) -> Result<(), DnnlError> {
+    if logical_tensor.handle.data_type == T::DATA_TYPE {
+        Ok(())
+    } else {
+        Err(DnnlError::InvalidDataType)
     }
-    Ok(mem_size(logical_tensor)? / std::mem::size_of::<f32>())
-}
-
-/// Size of `len` `f32`s, in bytes.
-fn f32_bytes(len: usize) -> usize {
-    len * std::mem::size_of::<f32>()
 }
 
 fn create_handle(
@@ -190,41 +205,57 @@ fn create_handle(
 impl Tensor<'static> {
     /// Creates a tensor that owns `data`, without copying it.
     ///
-    /// Returns [`DnnlError::InvalidArguments`] when `data` is shorter than
-    /// `logical_tensor` needs.
-    pub fn from_vec(
+    /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the logical
+    /// tensor's data type, and [`DnnlError::InvalidArguments`] when `data` is
+    /// shorter than the logical tensor needs.
+    pub fn from_vec<T: Element>(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
-        mut data: Vec<f32>,
+        mut data: Vec<T>,
     ) -> Result<Self, DnnlError> {
-        let len = f32_len(logical_tensor)?;
-        if data.len() < len {
+        check_element::<T>(logical_tensor)?;
+        let bytes = mem_size(logical_tensor)?;
+        let capacity_bytes = std::mem::size_of_val(data.as_slice());
+        if capacity_bytes < bytes {
             return Err(DnnlError::InvalidArguments);
         }
 
-        let ptr = data.as_mut_ptr();
+        let ptr = data.as_mut_ptr() as *mut u8;
         let handle = create_handle(logical_tensor, engine, ptr as *mut c_void)?;
         Ok(Self {
             handle,
             ptr,
-            len,
+            bytes,
             id: logical_tensor.id(),
-            capacity_bytes: f32_bytes(data.len()),
-            storage: Storage::Owned(data),
+            data_type: T::DATA_TYPE,
+            capacity_bytes,
+            storage: Storage::Owned(Box::new(data)),
             _data: PhantomData,
         })
     }
 
-    /// Creates a tensor that owns a zero-filled buffer of the right size.
+    /// Creates a tensor that owns a zero-filled buffer of the right size and
+    /// element type.
+    ///
+    /// Returns [`DnnlError::InvalidDataType`] when no [`Element`] type matches
+    /// the logical tensor's data type.
     pub fn zeroed(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
     ) -> Result<Self, DnnlError> {
-        let len = f32_len(logical_tensor)?;
-        Self::from_vec(logical_tensor, engine, vec![0.0; len])
+        let bytes = mem_size(logical_tensor)?;
+        with_element_type!(
+            logical_tensor.handle.data_type,
+            T => {
+                let len = bytes.div_ceil(size_of::<T>());
+                Self::from_vec(logical_tensor, engine, vec![T::default(); len])
+            },
+            _ => Err(DnnlError::InvalidDataType)
+        )
     }
 
-    /// Creates a tensor whose buffer oneDNN allocates and frees.
+    /// Creates a tensor whose buffer oneDNN allocates and frees. Works for any
+    /// data type; views need a matching [`Element`] type.
     ///
     /// oneDNN fails to allocate a zero-size buffer
     /// ([`DnnlError::OutOfMemory`]); use [`zeroed`](Tensor::zeroed) for that.
@@ -232,25 +263,26 @@ impl Tensor<'static> {
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
     ) -> Result<Self, DnnlError> {
-        let len = f32_len(logical_tensor)?;
+        let bytes = mem_size(logical_tensor)?;
         let handle = create_handle(logical_tensor, engine, DNNL_MEMORY_ALLOCATE)?;
         // From here on, dropping `tensor` destroys the handle.
         let mut tensor = Self {
             handle,
             ptr: std::ptr::null_mut(),
-            len,
+            bytes,
             id: logical_tensor.id(),
-            capacity_bytes: f32_bytes(len),
+            data_type: logical_tensor.handle.data_type,
+            capacity_bytes: bytes,
             storage: Storage::Library,
             _data: PhantomData,
         };
 
         let mut data: *mut c_void = std::ptr::null_mut();
         check(unsafe { dnnl_graph_tensor_get_data_handle(handle, &mut data) })?;
-        if data.is_null() && len > 0 {
+        if data.is_null() && bytes > 0 {
             return Err(DnnlError::NonNullViolated);
         }
-        tensor.ptr = data as *mut f32;
+        tensor.ptr = data as *mut u8;
         Ok(tensor)
     }
 }
@@ -259,67 +291,106 @@ impl<'a> Tensor<'a> {
     /// Creates a tensor over a caller's buffer, without copying it. The tensor
     /// borrows `data` mutably, since oneDNN may write to it.
     ///
-    /// Returns [`DnnlError::InvalidArguments`] when `data` is shorter than
-    /// `logical_tensor` needs.
-    pub fn from_mut_slice(
+    /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the logical
+    /// tensor's data type, and [`DnnlError::InvalidArguments`] when `data` is
+    /// shorter than the logical tensor needs.
+    pub fn from_mut_slice<T: Element>(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
-        data: &'a mut [f32],
+        data: &'a mut [T],
     ) -> Result<Self, DnnlError> {
-        let len = f32_len(logical_tensor)?;
-        if data.len() < len {
+        check_element::<T>(logical_tensor)?;
+        let bytes = mem_size(logical_tensor)?;
+        let capacity_bytes = std::mem::size_of_val(data);
+        if capacity_bytes < bytes {
             return Err(DnnlError::InvalidArguments);
         }
 
-        let ptr = data.as_mut_ptr();
+        let ptr = data.as_mut_ptr() as *mut u8;
         let handle = create_handle(logical_tensor, engine, ptr as *mut c_void)?;
         Ok(Self {
             handle,
             ptr,
-            len,
+            bytes,
             id: logical_tensor.id(),
-            capacity_bytes: f32_bytes(data.len()),
+            data_type: T::DATA_TYPE,
+            capacity_bytes,
             storage: Storage::Borrowed,
             _data: PhantomData,
         })
     }
 
-    /// The tensor's data: the first [`len`](Tensor::len) values of its buffer.
-    pub fn as_slice(&self) -> &[f32] {
-        if self.len == 0 {
-            &[]
+    /// The number of `T`s in the tensor, if `T` is its element type.
+    fn view_len<T: Element>(&self) -> Result<usize, DnnlError> {
+        if self.data_type == T::DATA_TYPE {
+            Ok(self.bytes / size_of::<T>())
         } else {
-            unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+            Err(DnnlError::InvalidDataType)
         }
     }
 
-    /// The tensor's data, mutably.
-    pub fn as_mut_slice(&mut self) -> &mut [f32] {
-        if self.len == 0 {
-            &mut []
-        } else {
-            unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    /// The tensor's data, as `T`s.
+    ///
+    /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the tensor's
+    /// element type.
+    pub fn as_slice<T: Element>(&self) -> Result<&[T], DnnlError> {
+        let len = self.view_len::<T>()?;
+        if len == 0 {
+            return Ok(&[]);
         }
+        // `ptr` holds `len` `T`s and is aligned for `T`: it came from a
+        // `Vec<T>`, a `&mut [T]`, or oneDNN's allocator.
+        Ok(unsafe { std::slice::from_raw_parts(self.ptr as *const T, len) })
     }
 
-    /// Returns the data. For a tensor from [`from_vec`](Tensor::from_vec) or
-    /// [`zeroed`](Tensor::zeroed) this is the owned vec, uncopied and as long
-    /// as it was passed in; otherwise it's a copy of
-    /// [`as_slice`](Tensor::as_slice).
-    pub fn into_vec(mut self) -> Vec<f32> {
-        match std::mem::replace(&mut self.storage, Storage::Borrowed) {
-            Storage::Owned(data) => data,
-            Storage::Borrowed | Storage::Library => self.as_slice().to_vec(),
+    /// The tensor's data, as mutable `T`s.
+    ///
+    /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the tensor's
+    /// element type.
+    pub fn as_mut_slice<T: Element>(&mut self) -> Result<&mut [T], DnnlError> {
+        let len = self.view_len::<T>()?;
+        if len == 0 {
+            return Ok(&mut []);
         }
+        Ok(unsafe { std::slice::from_raw_parts_mut(self.ptr as *mut T, len) })
     }
 
-    /// Number of `f32`s the logical tensor takes.
+    /// Returns the data as a `Vec<T>`. For a tensor from
+    /// [`from_vec`](Tensor::from_vec) or [`zeroed`](Tensor::zeroed) this is the
+    /// owned vec, uncopied and as long as it was passed in; otherwise it's a
+    /// copy of [`as_slice`](Tensor::as_slice).
+    ///
+    /// Gives the tensor back when `T` isn't its element type.
+    pub fn into_vec<T: Element>(mut self) -> Result<Vec<T>, Self> {
+        if self.view_len::<T>().is_err() {
+            return Err(self);
+        }
+        if let Storage::Owned(data) = std::mem::replace(&mut self.storage, Storage::Borrowed) {
+            match data.downcast::<Vec<T>>() {
+                Ok(data) => return Ok(*data),
+                // An owned buffer is always the `Vec` of the tensor's element
+                // type; if it somehow isn't, fall back to copying.
+                Err(data) => self.storage = Storage::Owned(data),
+            }
+        }
+        Ok(self.as_slice::<T>().map(<[T]>::to_vec).unwrap_or_default())
+    }
+
+    /// The logical tensor's data type.
+    pub fn data_type(&self) -> dnnl_data_type_t::Type {
+        self.data_type
+    }
+
+    /// Number of elements of the tensor's data type.
     pub fn len(&self) -> usize {
-        self.len
+        match data_type_size(self.data_type) {
+            0 => 0,
+            size => self.bytes / size,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.bytes == 0
     }
 }
 
