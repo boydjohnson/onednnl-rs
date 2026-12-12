@@ -26,7 +26,7 @@ pub const DNNL_MEMORY_ALLOCATE: *mut c_void = (usize::MAX) as *mut c_void;
 
 pub mod buffer;
 pub mod descriptor;
-#[allow(non_camel_case_types)]
+#[allow(non_upper_case_globals)]
 pub mod format_tag;
 
 #[derive(Debug)]
@@ -87,7 +87,7 @@ impl<T> Memory<T> {
     ///
     /// let dims = [1, 3, 224, 224, 112, 112];
     ///
-    /// let mem_desc = MemoryDescriptor::new::<6, abcdef>(dims, dnnl_f32).unwrap();
+    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, abcdef).unwrap();
     /// let mut buffer =
     ///     AlignedBuffer::<f32>::zeroed(mem_desc.get_size() / data_type_size(dnnl_f32)).unwrap();
     /// let memory = Memory::new_with_user_buffer(Arc::clone(&engine), mem_desc, buffer);
@@ -157,7 +157,7 @@ impl<T> Memory<T> {
     ///
     /// let dims = [1, 3, 224, 224];
     ///
-    /// let mem_desc = MemoryDescriptor::new::<4, abcd>(dims, dnnl_f32).unwrap();
+    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, abcd).unwrap();
     ///
     /// let memory = Memory::<f32>::new_with_library_buffer(Arc::clone(&engine), mem_desc);
     /// assert!(memory.is_ok());
@@ -206,7 +206,7 @@ impl<T> Memory<T> {
     ///
     /// let dims = [1, 3, 224, 224, 112, 112];
     ///
-    /// let mem_desc = MemoryDescriptor::new::<6, abcdef>(dims, dnnl_f32).unwrap();
+    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, abcdef).unwrap();
     ///
     /// let memory = Memory::<f32>::new_without_buffer(Arc::clone(&engine), mem_desc);
     /// assert!(memory.is_ok());

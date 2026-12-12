@@ -1,8 +1,6 @@
 use {
-    super::format_tag::{
-        a, ab, abc, abcd, abcde, abcdef, abcdefg, abcdefgh, abcdefghi, abcdefghij, abcdefghijk,
-        abcdefghijkl,
-    },
+    super::format_tag::{self, FormatTag},
+    crate::error::DnnlError,
     onednnl_sys::{
         dnnl_data_type_t, dnnl_dim_t, dnnl_memory_desc_clone, dnnl_memory_desc_create_with_blob,
         dnnl_memory_desc_create_with_tag, dnnl_memory_desc_destroy, dnnl_memory_desc_equal,
@@ -15,22 +13,18 @@ use {
     },
 };
 
-pub fn new_plain_descriptor(ndims: i32, dims: Vec<i64>, data_type: u32) -> MemoryDescriptor {
-    match ndims {
-        1 => MemoryDescriptor::new::<1, a>(dims, data_type).unwrap(),
-        2 => MemoryDescriptor::new::<2, ab>(dims, data_type).unwrap(),
-        3 => MemoryDescriptor::new::<3, abc>(dims, data_type).unwrap(),
-        4 => MemoryDescriptor::new::<4, abcd>(dims, data_type).unwrap(),
-        5 => MemoryDescriptor::new::<5, abcde>(dims, data_type).unwrap(),
-        6 => MemoryDescriptor::new::<6, abcdef>(dims, data_type).unwrap(),
-        7 => MemoryDescriptor::new::<7, abcdefg>(dims, data_type).unwrap(),
-        8 => MemoryDescriptor::new::<8, abcdefgh>(dims, data_type).unwrap(),
-        9 => MemoryDescriptor::new::<9, abcdefghi>(dims, data_type).unwrap(),
-        10 => MemoryDescriptor::new::<10, abcdefghij>(dims, data_type).unwrap(),
-        11 => MemoryDescriptor::new::<11, abcdefghijk>(dims, data_type).unwrap(),
-        12 => MemoryDescriptor::new::<12, abcdefghijkl>(dims, data_type).unwrap(),
-        _ => panic!("Unsupported number of dimensions: {}", ndims),
-    }
+/// Creates a descriptor with the plain (row-major) layout for `dims`, e.g.
+/// [`format_tag::abcd`] for 4 dims.
+///
+/// Returns [`DnnlError::InvalidArguments`] when `dims` is empty or has more
+/// than 12 dimensions.
+pub fn new_plain_descriptor(
+    dims: impl AsRef<[dnnl_dim_t]>,
+    data_type: dnnl_data_type_t::Type,
+) -> Result<MemoryDescriptor, DnnlError> {
+    let dims = dims.as_ref();
+    let tag = FormatTag::plain(dims.len()).ok_or(DnnlError::InvalidArguments)?;
+    MemoryDescriptor::new(dims, data_type, tag)
 }
 
 #[derive(Debug)]
@@ -38,39 +32,50 @@ pub struct MemoryDescriptor {
     pub(crate) handle: dnnl_memory_desc_t,
 }
 
-use {super::format_tag::FormatTag, crate::error::DnnlError};
-
 impl MemoryDescriptor {
-    /// Create a new MemoryDescriptor
+    /// Creates a memory descriptor with the layout named by `tag`.
+    ///
+    /// The number of dimensions is `dims.len()`. Returns an error when there
+    /// are more than 12 dims, or when oneDNN rejects `tag` for that many dims.
+    ///
     /// ```
     /// use {
     ///     onednnl::memory::{
     ///         descriptor::MemoryDescriptor,
-    ///         format_tag::{ab, x},
+    ///         format_tag::{ab, abcd, x},
     ///     },
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new::<1, x>([15], dnnl_f32);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
     ///
     /// assert!(md_1d.is_ok());
     ///
-    /// let md_2d = MemoryDescriptor::new::<2, ab>([2, 3], dnnl_f32);
+    /// let md_2d = MemoryDescriptor::new([2, 3], dnnl_f32, ab);
     ///
     /// assert!(md_2d.is_ok());
+    ///
+    /// // A 4D tag doesn't fit 2 dims.
+    /// assert!(MemoryDescriptor::new([2, 3], dnnl_f32, abcd).is_err());
     /// ```
-    pub fn new<const NDIMS: usize, T: FormatTag<NDIMS>>(
+    pub fn new(
         dims: impl AsRef<[dnnl_dim_t]>,
         data_type: dnnl_data_type_t::Type,
+        tag: FormatTag,
     ) -> Result<Self, DnnlError> {
+        let dims = dims.as_ref();
+        if dims.len() > DNNL_MAX_NDIMS {
+            return Err(DnnlError::InvalidArguments);
+        }
+
         let mut handle: dnnl_memory_desc_t = std::ptr::null_mut();
         let status = unsafe {
             dnnl_memory_desc_create_with_tag(
                 &mut handle,
-                NDIMS as i32,
-                dims.as_ref().as_ptr(),
+                dims.len() as i32,
+                dims.as_ptr(),
                 data_type,
-                T::TAG,
+                tag.as_raw(),
             )
         };
 
@@ -101,22 +106,7 @@ impl MemoryDescriptor {
     /// assert!(md.is_ok());
     /// ```
     pub fn new_any(dims: &[i64], data_type: dnnl_data_type_t::Type) -> Result<Self, DnnlError> {
-        let mut handle: dnnl_memory_desc_t = std::ptr::null_mut();
-        let status = unsafe {
-            dnnl_memory_desc_create_with_tag(
-                &mut handle,
-                dims.len() as i32,
-                dims.as_ptr(),
-                data_type,
-                dnnl_format_tag_any,
-            )
-        };
-
-        if status == dnnl_status_t::dnnl_success {
-            Ok(Self { handle })
-        } else {
-            Err(status.into())
-        }
+        Self::new(dims, data_type, format_tag::any)
     }
 
     /// Clones the memory descriptor.
@@ -130,7 +120,7 @@ impl MemoryDescriptor {
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new::<1, x>([15], dnnl_f32);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -162,7 +152,7 @@ impl MemoryDescriptor {
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new::<1, x>([15], dnnl_f32);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -192,7 +182,7 @@ impl MemoryDescriptor {
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new::<1, x>([15], dnnl_f32);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -248,7 +238,7 @@ impl MemoryDescriptor {
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new::<1, x>([15], dnnl_f32);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -281,8 +271,7 @@ impl MemoryDescriptor {
     ///     onednnl_sys::dnnl_data_type_t,
     /// };
     ///
-    /// let md =
-    ///     MemoryDescriptor::new::<4, abcd>([1, 3, 228, 228], dnnl_data_type_t::dnnl_f32).unwrap();
+    /// let md = MemoryDescriptor::new([1, 3, 228, 228], dnnl_data_type_t::dnnl_f32, abcd).unwrap();
     ///
     /// assert_eq!(md.query::<NDimsQuery>(), Ok(4));
     /// assert_eq!(md.query::<DimsQuery>(), Ok(vec![1, 3, 228, 228]));
@@ -357,9 +346,7 @@ impl Query for NDimsQuery {
 }
 
 /// Query type for retrieving the dimensions.
-use onednnl_sys::{
-    dnnl_format_tag_t::dnnl_format_tag_any, dnnl_query_t::dnnl_query_dims as QUERY_DIMS,
-};
+use onednnl_sys::dnnl_query_t::dnnl_query_dims as QUERY_DIMS;
 
 pub struct DimsQuery;
 

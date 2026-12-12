@@ -134,9 +134,9 @@ impl<'a, D: Direction, P: PropType<D>, C: PrimitiveConfig<'a, D, P>> Primitive<'
     ///
     /// let engine = Engine::new(Engine::CPU, 0).unwrap();
     ///
-    /// let src0_desc = MemoryDescriptor::new::<1, x>([15], dnnl_f32).unwrap();
-    /// let src1_desc = MemoryDescriptor::new::<1, x>([15], dnnl_f32).unwrap();
-    /// let dst_desc = MemoryDescriptor::new::<1, x>([15], dnnl_f32).unwrap();
+    /// let src0_desc = MemoryDescriptor::new([15], dnnl_f32, x).unwrap();
+    /// let src1_desc = MemoryDescriptor::new([15], dnnl_f32, x).unwrap();
+    /// let dst_desc = MemoryDescriptor::new([15], dnnl_f32, x).unwrap();
     ///
     /// // Define a forward binary config
     /// let binary_config = ForwardBinaryConfig {

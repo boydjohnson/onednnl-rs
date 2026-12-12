@@ -29,9 +29,9 @@ fn test_relu_forward_backward() {
     let dims = [2, 3];
 
     // 2a. Create a memory descriptor for src
-    let src_md = new_plain_descriptor(2, dims.to_vec(), DataType::F32);
+    let src_md = new_plain_descriptor(dims, DataType::F32).unwrap();
 
-    let dst_md = new_plain_descriptor(2, dims.to_vec(), DataType::F32);
+    let dst_md = new_plain_descriptor(dims, DataType::F32).unwrap();
 
     let forward_config = ForwardEltwiseConfig {
         alg_kind: Unary::RELU, // ReLU forward

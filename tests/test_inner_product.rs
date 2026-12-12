@@ -49,10 +49,10 @@ fn test_inner_product_nchw_to_nc_backprop() {
     let dst_dims = [n, oc]; // shape [3, 96]
 
     // 2a. Create memory descriptors (plain / row-major)
-    let src_md = new_plain_descriptor(4, src_dims.to_vec(), DataType::F32);
-    let weights_md = new_plain_descriptor(4, weights_dims.to_vec(), DataType::F32);
-    let bias_md = new_plain_descriptor(1, bias_dims.to_vec(), DataType::F32);
-    let dst_md = new_plain_descriptor(2, dst_dims.to_vec(), DataType::F32);
+    let src_md = new_plain_descriptor(src_dims, DataType::F32).unwrap();
+    let weights_md = new_plain_descriptor(weights_dims, DataType::F32).unwrap();
+    let bias_md = new_plain_descriptor(bias_dims, DataType::F32).unwrap();
+    let dst_md = new_plain_descriptor(dst_dims, DataType::F32).unwrap();
 
     // 2b. Allocate some input data (all same, just for demonstration).
     let src_len = (n * ic * ih * iw) as usize;

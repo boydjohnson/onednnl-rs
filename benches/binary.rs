@@ -30,9 +30,9 @@ fn binary_add(b: &mut Bencher) {
 
     let stream = Arc::new(Stream::new(engine.clone()).unwrap());
 
-    let src0_desc = MemoryDescriptor::new::<1, x>([3], DataType::F32).unwrap();
-    let src1_desc = MemoryDescriptor::new::<1, x>([3], DataType::F32).unwrap();
-    let dst_desc = MemoryDescriptor::new::<1, x>([3], DataType::F32).unwrap();
+    let src0_desc = MemoryDescriptor::new([3], DataType::F32, x).unwrap();
+    let src1_desc = MemoryDescriptor::new([3], DataType::F32, x).unwrap();
+    let dst_desc = MemoryDescriptor::new([3], DataType::F32, x).unwrap();
 
     let binary_config = ForwardBinaryConfig {
         alg_kind: Binary::ADD,
