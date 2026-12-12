@@ -5,7 +5,7 @@ use {
             partition::OneDNNGraphPartition,
             tensor::{
                 logical::LogicalTensor,
-                tensor::{mem_size, Tensor},
+                tensor::{check_cpu, mem_size, Tensor},
             },
         },
         stream::Stream,
@@ -107,15 +107,19 @@ impl CompiledPartition {
     /// of one partition and the input of the next; a tensor can't be both an
     /// input and an output of one call.
     ///
+    /// Returns [`DnnlError::Unsupported`] when `stream` isn't on a CPU engine:
+    /// [`Tensor`]s hold host memory, which a GPU kernel can't use.
+    ///
     /// Waits for the work to finish before returning: oneDNN may only queue
-    /// it (on a GPU, or the SYCL CPU runtime), and the tensors are free to be
-    /// read, changed or dropped once the borrows end.
+    /// it (with the SYCL CPU runtime), and the tensors are free to be read,
+    /// changed or dropped once the borrows end.
     pub fn execute(
         &self,
         stream: &Stream,
         inputs: &[&Tensor<'_>],
         outputs: &[&mut Tensor<'_>],
     ) -> Result<(), DnnlError> {
+        check_cpu(&stream.get_engine())?;
         check_tensors(&self.inputs, inputs.iter().copied())?;
         check_tensors(&self.outputs, outputs.iter().map(|t| &**t))?;
 

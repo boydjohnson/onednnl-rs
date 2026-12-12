@@ -7,9 +7,9 @@ use {
         memory::{data_type_size, DNNL_MEMORY_ALLOCATE},
     },
     onednnl_sys::{
-        dnnl_data_type_t, dnnl_graph_layout_type_t, dnnl_graph_logical_tensor_get_mem_size,
-        dnnl_graph_tensor_create, dnnl_graph_tensor_destroy, dnnl_graph_tensor_get_data_handle,
-        dnnl_graph_tensor_t,
+        dnnl_data_type_t, dnnl_engine_get_kind, dnnl_engine_kind_t, dnnl_graph_layout_type_t,
+        dnnl_graph_logical_tensor_get_mem_size, dnnl_graph_tensor_create,
+        dnnl_graph_tensor_destroy, dnnl_graph_tensor_get_data_handle, dnnl_graph_tensor_t,
     },
     std::{any::Any, fmt, marker::PhantomData, mem::size_of, os::raw::c_void},
 };
@@ -33,6 +33,11 @@ use {
 ///
 /// The logical tensor must have known dims and a strided or opaque layout;
 /// otherwise the constructors return [`DnnlError::InvalidArguments`].
+///
+/// Tensors live on the CPU: every constructor returns
+/// [`DnnlError::Unsupported`] for an engine other than the CPU. On a GPU
+/// engine oneDNN takes a host pointer without complaint but its kernels can't
+/// use it, and a buffer it allocates is device memory the views can't read.
 ///
 /// ```
 /// use onednnl::{
@@ -190,11 +195,24 @@ fn check_element<T: Element>(logical_tensor: &LogicalTensor) -> Result<(), DnnlE
     }
 }
 
+/// Returns [`DnnlError::Unsupported`] unless `engine` is a CPU engine, the
+/// only kind whose buffers are host memory a tensor can hand out as slices.
+pub(crate) fn check_cpu(engine: &engine::Engine) -> Result<(), DnnlError> {
+    let mut kind = dnnl_engine_kind_t::dnnl_any_engine;
+    check(unsafe { dnnl_engine_get_kind(engine.handle, &mut kind) })?;
+    if kind == engine::Engine::CPU {
+        Ok(())
+    } else {
+        Err(DnnlError::Unsupported)
+    }
+}
+
 fn create_handle(
     logical_tensor: &LogicalTensor,
     engine: &engine::Engine,
     data: *mut c_void,
 ) -> Result<dnnl_graph_tensor_t, DnnlError> {
+    check_cpu(engine)?;
     let mut handle = std::ptr::null_mut();
     check(unsafe {
         dnnl_graph_tensor_create(&mut handle, &logical_tensor.handle, engine.handle, data)
@@ -206,8 +224,9 @@ impl Tensor<'static> {
     /// Creates a tensor that owns `data`, without copying it.
     ///
     /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the logical
-    /// tensor's data type, and [`DnnlError::InvalidArguments`] when `data` is
-    /// shorter than the logical tensor needs.
+    /// tensor's data type, [`DnnlError::InvalidArguments`] when `data` is
+    /// shorter than the logical tensor needs, and [`DnnlError::Unsupported`]
+    /// on an engine other than the CPU.
     pub fn from_vec<T: Element>(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
@@ -238,11 +257,13 @@ impl Tensor<'static> {
     /// element type.
     ///
     /// Returns [`DnnlError::InvalidDataType`] when no [`Element`] type matches
-    /// the logical tensor's data type.
+    /// the logical tensor's data type, and [`DnnlError::Unsupported`] on an
+    /// engine other than the CPU.
     pub fn zeroed(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
     ) -> Result<Self, DnnlError> {
+        check_cpu(engine)?;
         let bytes = mem_size(logical_tensor)?;
         with_element_type!(
             logical_tensor.handle.data_type,
@@ -259,6 +280,8 @@ impl Tensor<'static> {
     ///
     /// oneDNN fails to allocate a zero-size buffer
     /// ([`DnnlError::OutOfMemory`]); use [`zeroed`](Tensor::zeroed) for that.
+    /// Returns [`DnnlError::Unsupported`] on an engine other than the CPU,
+    /// where the buffer would be device memory.
     pub fn new_library_allocated(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
@@ -292,8 +315,9 @@ impl<'a> Tensor<'a> {
     /// borrows `data` mutably, since oneDNN may write to it.
     ///
     /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the logical
-    /// tensor's data type, and [`DnnlError::InvalidArguments`] when `data` is
-    /// shorter than the logical tensor needs.
+    /// tensor's data type, [`DnnlError::InvalidArguments`] when `data` is
+    /// shorter than the logical tensor needs, and [`DnnlError::Unsupported`]
+    /// on an engine other than the CPU.
     pub fn from_mut_slice<T: Element>(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
