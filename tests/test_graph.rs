@@ -14,9 +14,12 @@ use {
         stream::Stream,
     },
     onednnl_sys::{
-        dnnl_data_type_t::dnnl_f32,
+        dnnl_data_type_t::{dnnl_bf16, dnnl_f32},
         dnnl_fpmath_mode_t,
-        dnnl_graph_layout_type_t::dnnl_graph_layout_type_strided,
+        dnnl_graph_layout_type_t::{
+            dnnl_graph_layout_type_any, dnnl_graph_layout_type_strided,
+            dnnl_graph_layout_type_undef,
+        },
         dnnl_graph_partition_policy_t::{
             dnnl_graph_partition_policy_debug, dnnl_graph_partition_policy_fusion,
         },
@@ -501,4 +504,201 @@ fn test_tensor_borrowed_view_is_tensor_length() {
     assert_eq!(tensor.into_vec(), vec![10.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
 
     assert_eq!(data, vec![10.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+}
+
+/// Asserts every result in `errors` is `expected`.
+fn assert_all_err(errors: &[Option<DnnlError>], expected: DnnlError, context: &str) {
+    for error in errors {
+        assert_eq!(error.as_ref(), Some(&expected), "{context}: {errors:?}");
+    }
+}
+
+#[test]
+fn test_tensor_constructors_reject_unsized_logical_tensors() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+    let with_layout = |layout| {
+        LogicalTensor::new_with_dims(
+            0,
+            dnnl_f32,
+            &[2, 3],
+            layout,
+            dnnl_graph_tensor_property_variable,
+        )
+        .unwrap()
+    };
+    let unknown_dims = |ndims| {
+        LogicalTensor::create(
+            0,
+            dnnl_f32,
+            ndims,
+            dnnl_graph_layout_type_strided,
+            dnnl_graph_tensor_property_variable,
+        )
+        .unwrap()
+    };
+    let cases = [
+        ("unknown number of dims", unknown_dims(-1)),
+        ("2 unknown dims", unknown_dims(2)),
+        ("negative dim", lt(0, &[2, -1])),
+        ("layout any", with_layout(dnnl_graph_layout_type_any)),
+        ("layout undef", with_layout(dnnl_graph_layout_type_undef)),
+    ];
+
+    // oneDNN reports size 0 for unknown dims and garbage for `any`/`undef`.
+    for (name, lt) in &cases {
+        let mut buffer = vec![0.0f32; 64];
+        let errors = [
+            Tensor::zeroed(lt, &engine).err(),
+            Tensor::from_vec(lt, &engine, vec![0.0; 64]).err(),
+            Tensor::from_mut_slice(lt, &engine, &mut buffer).err(),
+            Tensor::new_library_allocated(lt, &engine).err(),
+        ];
+        assert_all_err(&errors, DnnlError::InvalidArguments, name);
+    }
+}
+
+#[test]
+fn test_tensor_constructors_reject_non_f32() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+    let bf16 = LogicalTensor::new_with_dims(
+        0,
+        dnnl_bf16,
+        &[4],
+        dnnl_graph_layout_type_strided,
+        dnnl_graph_tensor_property_variable,
+    )
+    .unwrap();
+    let mut buffer = vec![0.0f32; 4];
+
+    let errors = [
+        Tensor::zeroed(&bf16, &engine).err(),
+        Tensor::from_vec(&bf16, &engine, vec![0.0; 4]).err(),
+        Tensor::from_mut_slice(&bf16, &engine, &mut buffer).err(),
+        Tensor::new_library_allocated(&bf16, &engine).err(),
+    ];
+    assert_all_err(&errors, DnnlError::InvalidDataType, "bf16");
+}
+
+#[test]
+fn test_tensor_zero_size() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+
+    for dims in [&[0][..], &[2, 0]] {
+        let empty = lt(0, dims);
+
+        let mut zeroed = Tensor::zeroed(&empty, &engine).unwrap();
+        assert!(zeroed.is_empty());
+        assert!(zeroed.as_slice().is_empty());
+        assert!(zeroed.as_mut_slice().is_empty());
+        assert!(zeroed.into_vec().is_empty());
+
+        let owned = Tensor::from_vec(&empty, &engine, vec![]).unwrap();
+        assert!(owned.is_empty());
+
+        let mut buffer: [f32; 0] = [];
+        let mut borrowed = Tensor::from_mut_slice(&empty, &engine, &mut buffer).unwrap();
+        assert!(borrowed.as_mut_slice().is_empty());
+        assert!(borrowed.into_vec().is_empty());
+
+        // oneDNN won't allocate a zero-size buffer.
+        assert_eq!(
+            Tensor::new_library_allocated(&empty, &engine).err(),
+            Some(DnnlError::OutOfMemory)
+        );
+    }
+}
+
+#[test]
+fn test_tensor_library_allocated() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+    let mut tensor = Tensor::new_library_allocated(&lt(0, &[2, 3]), &engine).unwrap();
+
+    assert_eq!(tensor.len(), 6);
+    assert_eq!(tensor.as_slice().len(), 6);
+
+    tensor
+        .as_mut_slice()
+        .copy_from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(tensor.as_slice(), &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(tensor.into_vec(), vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+}
+
+#[test]
+fn test_execute_checks_tensors_against_ports() {
+    let engine = Engine::new(Engine::CPU, 0).unwrap();
+    let compiled = compiled_matmul(&engine);
+    let stream = Stream::new(engine.clone()).unwrap();
+
+    let a = Tensor::from_vec(
+        &compiled.query_logical_tensor(0).unwrap(),
+        &engine,
+        vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+    )
+    .unwrap();
+    let b = Tensor::from_vec(
+        &compiled.query_logical_tensor(1).unwrap(),
+        &engine,
+        vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0],
+    )
+    .unwrap();
+    let mut dst = Tensor::zeroed(&compiled.query_logical_tensor(2).unwrap(), &engine).unwrap();
+
+    // An output whose logical tensor and buffer are smaller than the port's:
+    // oneDNN would write all 4 results into a 1-float buffer.
+    let mut small = Tensor::from_vec(&lt(2, &[1]), &engine, vec![-1.0]).unwrap();
+    assert_eq!(
+        compiled.execute(&stream, &[&a, &b], &[&mut small]),
+        Err(DnnlError::InvalidArguments)
+    );
+    assert_eq!(small.as_slice(), &[-1.0]);
+
+    // A small logical tensor over a big enough buffer is fine.
+    let mut roomy = Tensor::from_vec(&lt(2, &[1]), &engine, vec![-1.0; 4]).unwrap();
+    compiled.execute(&stream, &[&a, &b], &[&mut roomy]).unwrap();
+    stream.wait().unwrap();
+    assert_close(&roomy.into_vec(), &[58.0, 64.0, 139.0, 154.0]);
+
+    // A tensor whose id isn't the port's.
+    let mut wrong_id = Tensor::zeroed(&lt(99, &[2, 2]), &engine).unwrap();
+    assert_eq!(
+        compiled.execute(&stream, &[&a, &b], &[&mut wrong_id]),
+        Err(DnnlError::InvalidArguments)
+    );
+
+    // Inputs in the wrong order, or missing.
+    assert_eq!(
+        compiled.execute(&stream, &[&b, &a], &[&mut dst]),
+        Err(DnnlError::InvalidArguments)
+    );
+    assert_eq!(
+        compiled.execute(&stream, &[&a], &[&mut dst]),
+        Err(DnnlError::InvalidArguments)
+    );
+    assert_eq!(dst.as_slice(), &[0.0; 4]);
+
+    compiled.execute(&stream, &[&a, &b], &[&mut dst]).unwrap();
+    stream.wait().unwrap();
+    assert_close(dst.as_slice(), &[58.0, 64.0, 139.0, 154.0]);
+}
+
+#[test]
+fn test_logical_tensor_edge_cases() {
+    let unknown = LogicalTensor::create(
+        0,
+        dnnl_f32,
+        -1,
+        dnnl_graph_layout_type_strided,
+        dnnl_graph_tensor_property_variable,
+    )
+    .unwrap();
+    assert!(unknown.get_dims().is_empty());
+
+    let too_many = LogicalTensor::new_with_dims(
+        0,
+        dnnl_f32,
+        &[1; 13],
+        dnnl_graph_layout_type_strided,
+        dnnl_graph_tensor_property_variable,
+    );
+    assert_eq!(too_many.err(), Some(DnnlError::InvalidArguments));
 }

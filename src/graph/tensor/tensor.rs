@@ -6,13 +6,18 @@ use {
         memory::DNNL_MEMORY_ALLOCATE,
     },
     onednnl_sys::{
-        dnnl_graph_logical_tensor_get_mem_size, dnnl_graph_tensor_create,
-        dnnl_graph_tensor_destroy, dnnl_graph_tensor_get_data_handle, dnnl_graph_tensor_t,
+        dnnl_data_type_t, dnnl_graph_layout_type_t, dnnl_graph_logical_tensor_get_mem_size,
+        dnnl_graph_tensor_create, dnnl_graph_tensor_destroy, dnnl_graph_tensor_get_data_handle,
+        dnnl_graph_tensor_t,
     },
     std::{marker::PhantomData, os::raw::c_void},
 };
 
-/// A graph tensor: a logical tensor bound to a buffer of `f32`s.
+/// A graph tensor: an `f32` logical tensor bound to a buffer of `f32`s.
+///
+/// The logical tensor must have known dims and a strided or opaque layout;
+/// otherwise the constructors return [`DnnlError::InvalidArguments`] (or
+/// [`DnnlError::InvalidDataType`] for a type other than `f32`).
 ///
 /// The buffer is one of:
 /// - owned by the tensor: [`Tensor::from_vec`] and [`Tensor::zeroed`], giving
@@ -115,6 +120,10 @@ pub struct Tensor<'a> {
     ptr: *mut f32,
     /// Number of `f32`s the logical tensor takes.
     len: usize,
+    /// Id of the logical tensor, checked against the partition's port.
+    pub(crate) id: usize,
+    /// Size of the buffer at `ptr`, in bytes; at least `len` `f32`s.
+    pub(crate) capacity_bytes: usize,
     storage: Storage,
     _data: PhantomData<&'a mut [f32]>,
 }
@@ -129,11 +138,41 @@ enum Storage {
     Library,
 }
 
-/// The number of `f32`s `logical_tensor` takes in memory.
-fn f32_len(logical_tensor: &LogicalTensor) -> Result<usize, DnnlError> {
+/// The bytes `logical_tensor` takes in memory.
+///
+/// oneDNN reports 0 for unknown dims and garbage for an `any` or `undef`
+/// layout, so those are rejected first.
+pub(crate) fn mem_size(logical_tensor: &LogicalTensor) -> Result<usize, DnnlError> {
+    let lt = &logical_tensor.handle;
+    let dims = usize::try_from(lt.ndims)
+        .ok()
+        .and_then(|ndims| lt.dims.get(..ndims))
+        .ok_or(DnnlError::InvalidArguments)?;
+    if dims.iter().any(|&dim| dim < 0) {
+        return Err(DnnlError::InvalidArguments);
+    }
+    if lt.layout_type != dnnl_graph_layout_type_t::dnnl_graph_layout_type_strided
+        && lt.layout_type != dnnl_graph_layout_type_t::dnnl_graph_layout_type_opaque
+    {
+        return Err(DnnlError::InvalidArguments);
+    }
+
     let mut bytes = 0;
-    check(unsafe { dnnl_graph_logical_tensor_get_mem_size(&logical_tensor.handle, &mut bytes) })?;
-    Ok(bytes / std::mem::size_of::<f32>())
+    check(unsafe { dnnl_graph_logical_tensor_get_mem_size(lt, &mut bytes) })?;
+    Ok(bytes)
+}
+
+/// The number of `f32`s an `f32` `logical_tensor` takes.
+fn f32_len(logical_tensor: &LogicalTensor) -> Result<usize, DnnlError> {
+    if logical_tensor.handle.data_type != dnnl_data_type_t::dnnl_f32 {
+        return Err(DnnlError::InvalidDataType);
+    }
+    Ok(mem_size(logical_tensor)? / std::mem::size_of::<f32>())
+}
+
+/// Size of `len` `f32`s, in bytes.
+fn f32_bytes(len: usize) -> usize {
+    len * std::mem::size_of::<f32>()
 }
 
 fn create_handle(
@@ -169,6 +208,8 @@ impl Tensor<'static> {
             handle,
             ptr,
             len,
+            id: logical_tensor.id(),
+            capacity_bytes: f32_bytes(data.len()),
             storage: Storage::Owned(data),
             _data: PhantomData,
         })
@@ -184,6 +225,9 @@ impl Tensor<'static> {
     }
 
     /// Creates a tensor whose buffer oneDNN allocates and frees.
+    ///
+    /// oneDNN fails to allocate a zero-size buffer
+    /// ([`DnnlError::OutOfMemory`]); use [`zeroed`](Tensor::zeroed) for that.
     pub fn new_library_allocated(
         logical_tensor: &LogicalTensor,
         engine: &engine::Engine,
@@ -195,6 +239,8 @@ impl Tensor<'static> {
             handle,
             ptr: std::ptr::null_mut(),
             len,
+            id: logical_tensor.id(),
+            capacity_bytes: f32_bytes(len),
             storage: Storage::Library,
             _data: PhantomData,
         };
@@ -231,6 +277,8 @@ impl<'a> Tensor<'a> {
             handle,
             ptr,
             len,
+            id: logical_tensor.id(),
+            capacity_bytes: f32_bytes(data.len()),
             storage: Storage::Borrowed,
             _data: PhantomData,
         })

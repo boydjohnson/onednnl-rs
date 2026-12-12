@@ -45,11 +45,12 @@ impl LogicalTensor {
         layout: dnnl_graph_layout_type_t::Type,
         property: dnnl_graph_tensor_property_t::Type,
     ) -> Result<Self, DnnlError> {
-        let ndims = dims.len() as i32;
         let mut c_dims: dnnl_dims_t = [0; 12];
-        for (i, &dim) in dims.iter().enumerate() {
-            c_dims[i] = dim;
+        if dims.len() > c_dims.len() {
+            return Err(DnnlError::InvalidArguments);
         }
+        c_dims[..dims.len()].copy_from_slice(dims);
+        let ndims = dims.len() as i32;
 
         let mut lt = MaybeUninit::<dnnl_graph_logical_tensor_t>::uninit();
         let status = unsafe {
@@ -71,10 +72,10 @@ impl LogicalTensor {
         })
     }
 
+    /// The dims; empty when the number of dims is unknown. An unknown dim is
+    /// `DNNL_GRAPH_UNKNOWN_DIM` (`i64::MIN`).
     pub fn get_dims(&self) -> Vec<i64> {
-        let ndims = self.handle.ndims;
-        let dims = self.handle.dims;
-
-        dims.iter().take(ndims as usize).map(|&dim| dim).collect()
+        let ndims = usize::try_from(self.handle.ndims).unwrap_or(0);
+        self.handle.dims.iter().take(ndims).copied().collect()
     }
 }

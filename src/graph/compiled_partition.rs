@@ -3,7 +3,10 @@ use {
         error::DnnlError,
         graph::{
             partition::OneDNNGraphPartition,
-            tensor::{logical::LogicalTensor, tensor::Tensor},
+            tensor::{
+                logical::LogicalTensor,
+                tensor::{mem_size, Tensor},
+            },
         },
         stream::Stream,
     },
@@ -17,6 +20,34 @@ use {
 pub struct CompiledPartition {
     pub(crate) handle: dnnl_graph_compiled_partition_t,
     pub(crate) partition: OneDNNGraphPartition,
+    /// The compiled input ports, in the order `execute` takes them.
+    inputs: Vec<Port>,
+    /// The compiled output ports, in the order `execute` takes them.
+    outputs: Vec<Port>,
+}
+
+/// A compiled port: its logical tensor id and size in bytes.
+struct Port {
+    id: usize,
+    bytes: usize,
+}
+
+/// Checks that `tensors` match `ports` one to one: same id, and a buffer at
+/// least as large as the port. oneDNN matches tensors to ports by position and
+/// doesn't check sizes, so without this a small buffer would be overrun.
+fn check_tensors<'t>(
+    ports: &[Port],
+    tensors: impl ExactSizeIterator<Item = &'t Tensor<'t>>,
+) -> Result<(), DnnlError> {
+    if tensors.len() != ports.len() {
+        return Err(DnnlError::InvalidArguments);
+    }
+    for (port, tensor) in ports.iter().zip(tensors) {
+        if tensor.id != port.id || tensor.capacity_bytes < port.bytes {
+            return Err(DnnlError::InvalidArguments);
+        }
+    }
+    Ok(())
 }
 
 impl CompiledPartition {
@@ -26,10 +57,40 @@ impl CompiledPartition {
         if status != dnnl_status_t::dnnl_success {
             return Err(status.into());
         }
-        Ok(CompiledPartition { handle, partition })
+        Ok(CompiledPartition {
+            handle,
+            partition,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        })
+    }
+
+    /// Records the compiled id and size of each port, once compiled.
+    pub(crate) fn record_ports(
+        &mut self,
+        inputs: &[LogicalTensor],
+        outputs: &[LogicalTensor],
+    ) -> Result<(), DnnlError> {
+        let port = |lt: &LogicalTensor| -> Result<Port, DnnlError> {
+            let compiled = self.query_logical_tensor(lt.id())?;
+            Ok(Port {
+                id: lt.id(),
+                bytes: mem_size(&compiled)?,
+            })
+        };
+        let inputs = inputs.iter().map(port).collect::<Result<_, _>>()?;
+        let outputs = outputs.iter().map(port).collect::<Result<_, _>>()?;
+        self.inputs = inputs;
+        self.outputs = outputs;
+        Ok(())
     }
 
     /// Runs the partition on `stream`.
+    ///
+    /// `inputs` and `outputs` must match the partition's input and output ports
+    /// in order, with the same logical tensor ids and buffers at least as large
+    /// as the compiled ports need; otherwise this returns
+    /// [`DnnlError::InvalidArguments`] without running anything.
     ///
     /// Inputs and outputs are references, so the same tensor can be the output
     /// of one partition and the input of the next; a tensor can't be both an
@@ -44,6 +105,9 @@ impl CompiledPartition {
         inputs: &[&Tensor<'_>],
         outputs: &[&mut Tensor<'_>],
     ) -> Result<(), DnnlError> {
+        check_tensors(&self.inputs, inputs.iter().copied())?;
+        check_tensors(&self.outputs, outputs.iter().map(|t| &**t))?;
+
         // Collect the input tensor handles into a vector. This ensures the collection
         // of pointers has a stable memory location that lives long enough for the C call.
         let mut input_handles: Vec<_> = inputs.iter().map(|t| t.handle as *const _).collect();
