@@ -8,11 +8,17 @@ use {
     buffer::AlignedBuffer,
     descriptor::{DataTypeQuery, MemoryDescriptor},
     onednnl_sys::{
-        dnnl_data_type_size, dnnl_data_type_t, dnnl_engine_kind_t, dnnl_memory, dnnl_memory_create,
-        dnnl_memory_destroy, dnnl_memory_get_data_handle, dnnl_memory_t, dnnl_status_t,
-        DNNL_GPU_RUNTIME, DNNL_RUNTIME_OCL, DNNL_RUNTIME_SYCL,
+        dnnl_data_type_size, dnnl_data_type_t, dnnl_memory, dnnl_memory_create,
+        dnnl_memory_destroy, dnnl_memory_get_data_handle, dnnl_memory_map_data, dnnl_memory_t,
+        dnnl_memory_unmap_data, dnnl_status_t,
     },
-    std::{ffi::c_void, sync::Arc},
+    std::{
+        ffi::c_void,
+        mem::ManuallyDrop,
+        ops::{Deref, DerefMut},
+        ptr::NonNull,
+        sync::Arc,
+    },
 };
 
 /// Get the size for a data type.
@@ -99,6 +105,10 @@ impl<T: Element> Memory<T> {
     ///   `desc`'s data type.
     /// - [`DnnlError::InvalidArguments`] when `buffer` is smaller than `desc`
     ///   needs ([`MemoryDescriptor::get_size`] bytes).
+    /// - [`DnnlError::Unsupported`] on an engine other than the CPU. `buffer`
+    ///   is host memory, which a GPU engine can't use (oneDNN rejects it).
+    ///   Use [`new_with_library_buffer`](Memory::new_with_library_buffer)
+    ///   and fill it through [`map`](Memory::map) instead.
     ///
     /// # Example
     ///
@@ -136,33 +146,18 @@ impl<T: Element> Memory<T> {
             return Err(DnnlError::InvalidArguments);
         }
 
-        let mut handle = std::ptr::null_mut::<dnnl_memory>();
+        if engine.get_kind()? != Engine::CPU {
+            return Err(DnnlError::Unsupported);
+        }
 
-        let status = match engine.get_kind() {
-            Ok(dnnl_engine_kind_t::dnnl_cpu) => unsafe {
-                dnnl_memory_create(
-                    &mut handle,
-                    desc.handle,
-                    engine.handle,
-                    buffer.ptr.as_ptr() as *mut c_void,
-                )
-            },
-            Ok(dnnl_engine_kind_t::dnnl_gpu) => {
-                if DNNL_GPU_RUNTIME == DNNL_RUNTIME_SYCL {
-                    todo!("Add SYCL interop")
-                } else if DNNL_GPU_RUNTIME == DNNL_RUNTIME_OCL {
-                    todo!("Add OCL interop")
-                } else {
-                    todo!("Return Error for lack of a GPU Runtime")
-                }
-            }
-            Ok(dnnl_engine_kind_t::dnnl_any_engine) => {
-                todo!("Add DNNL ANY interop")
-            }
-            Ok(_) => {
-                panic!("Unexpected engine kind type type")
-            }
-            Err(e) => return Err(e),
+        let mut handle = std::ptr::null_mut::<dnnl_memory>();
+        let status = unsafe {
+            dnnl_memory_create(
+                &mut handle,
+                desc.handle,
+                engine.handle,
+                buffer.ptr.as_ptr() as *mut c_void,
+            )
         };
 
         if status == dnnl_status_t::dnnl_success {
@@ -317,7 +312,8 @@ impl<T: Element> Memory<T> {
     /// [`get_size`](MemoryDescriptor::get_size) bytes.
     ///
     /// Returns [`DnnlError::InvalidArguments`] for a memory without a buffer,
-    /// and [`DnnlError::Unsupported`] on an engine other than the CPU.
+    /// and [`DnnlError::Unsupported`] on an engine other than the CPU; use
+    /// [`map`](Memory::map) there.
     pub fn as_slice(&self) -> Result<&[T], DnnlError> {
         let (ptr, len) = self.data()?;
         if len == 0 {
@@ -341,6 +337,136 @@ impl<T: Element> Memory<T> {
     /// Copies the memory's data out. See [`as_slice`](Memory::as_slice).
     pub fn to_vec(&self) -> Result<Vec<T>, DnnlError> {
         Ok(self.as_slice()?.to_vec())
+    }
+
+    /// Maps the memory's data into host memory, on any engine.
+    ///
+    /// The returned [`MappedMemory`] derefs to the descriptor's
+    /// [`get_size`](MemoryDescriptor::get_size) bytes as `[T]`. On a CPU
+    /// engine that's the memory's own buffer. On a GPU engine oneDNN copies
+    /// the data to the host, and copies it back when the mapping is dropped
+    /// or [`unmap`](MappedMemory::unmap)ped, so writes through the mapping
+    /// reach the device.
+    ///
+    /// It borrows the memory mutably, so the memory can't be passed to a
+    /// primitive, or mapped again, while mapped.
+    ///
+    /// Returns [`DnnlError::InvalidArguments`] for a memory without a buffer.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use {
+    ///     onednnl::{
+    ///         engine::Engine,
+    ///         memory::{descriptor::new_plain_descriptor, Memory},
+    ///     },
+    ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
+    /// };
+    ///
+    /// // Works the same with `Engine::GPU`.
+    /// let engine = Engine::new(Engine::CPU, 0).unwrap();
+    /// let desc = new_plain_descriptor([4], dnnl_f32).unwrap();
+    /// let mut memory = Memory::<f32>::new_with_library_buffer(engine, desc).unwrap();
+    ///
+    /// memory.map().unwrap().copy_from_slice(&[1.0, 2.0, 3.0, 4.0]);
+    /// assert_eq!(*memory.map().unwrap(), [1.0, 2.0, 3.0, 4.0]);
+    /// ```
+    ///
+    /// ```compile_fail,E0499
+    /// # use onednnl::{engine::Engine, memory::{descriptor::new_plain_descriptor, Memory}};
+    /// # use onednnl_sys::dnnl_data_type_t::dnnl_f32;
+    /// # let engine = Engine::new(Engine::CPU, 0).unwrap();
+    /// # let desc = new_plain_descriptor([4], dnnl_f32).unwrap();
+    /// let mut memory = Memory::<f32>::new_with_library_buffer(engine, desc).unwrap();
+    /// let first = memory.map().unwrap();
+    /// let second = memory.map().unwrap(); // already mapped
+    /// # drop((first, second));
+    /// ```
+    pub fn map(&mut self) -> Result<MappedMemory<'_, T>, DnnlError> {
+        if let Buffer::None = self.buffer {
+            return Err(DnnlError::InvalidArguments);
+        }
+        let len = self.desc.get_size() / std::mem::size_of::<T>();
+        if len == 0 {
+            return Ok(MappedMemory {
+                memory: self,
+                mapped: None,
+                len,
+            });
+        }
+
+        let mut ptr: *mut c_void = std::ptr::null_mut();
+        check(unsafe { dnnl_memory_map_data(self.handle, &mut ptr) })?;
+        let mapped = NonNull::new(ptr).ok_or(DnnlError::NonNullViolated)?;
+        let mapping = MappedMemory {
+            memory: self,
+            mapped: Some(mapped),
+            len,
+        };
+        if !ptr.cast::<T>().is_aligned() {
+            // Dropping `mapping` unmaps.
+            return Err(DnnlError::InvalidLayout);
+        }
+        Ok(mapping)
+    }
+}
+
+/// Host access to a [`Memory`]'s data, from [`Memory::map`].
+///
+/// Derefs to `[T]`. Dropping it unmaps the data, copying it back to the
+/// device on a GPU engine; [`unmap`](MappedMemory::unmap) does the same and
+/// reports an error.
+#[derive(Debug)]
+pub struct MappedMemory<'a, T: Element> {
+    memory: &'a mut Memory<T>,
+    /// The mapped pointer, or `None` for an empty memory, which isn't mapped.
+    mapped: Option<NonNull<c_void>>,
+    len: usize,
+}
+
+impl<T: Element> MappedMemory<'_, T> {
+    /// Unmaps the data, returning oneDNN's error if copying it back fails.
+    pub fn unmap(self) -> Result<(), DnnlError> {
+        let this = ManuallyDrop::new(self);
+        this.unmap_raw()
+    }
+
+    fn unmap_raw(&self) -> Result<(), DnnlError> {
+        match self.mapped {
+            Some(ptr) => check(unsafe { dnnl_memory_unmap_data(self.memory.handle, ptr.as_ptr()) }),
+            None => Ok(()),
+        }
+    }
+}
+
+impl<T: Element> Deref for MappedMemory<'_, T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        match self.mapped {
+            // `ptr` is aligned for `T` (checked in `map`) and holds `len` `T`s,
+            // the descriptor's size, until it's unmapped in `drop`.
+            Some(ptr) => unsafe { std::slice::from_raw_parts(ptr.as_ptr() as *const T, self.len) },
+            None => &[],
+        }
+    }
+}
+
+impl<T: Element> DerefMut for MappedMemory<'_, T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        match self.mapped {
+            Some(ptr) => unsafe {
+                std::slice::from_raw_parts_mut(ptr.as_ptr() as *mut T, self.len)
+            },
+            None => &mut [],
+        }
+    }
+}
+
+impl<T: Element> Drop for MappedMemory<'_, T> {
+    fn drop(&mut self) {
+        let _ = self.unmap_raw();
     }
 }
 
