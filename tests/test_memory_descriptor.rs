@@ -63,3 +63,38 @@ fn test_format_tag_raw_values() {
     assert_eq!(FormatTag::plain(4), Some(format_tag::abcd));
     assert_eq!(FormatTag::plain(13), None);
 }
+
+#[test]
+fn test_blob_round_trip() {
+    let descs = [
+        new_plain_descriptor([7], dnnl_f32).unwrap(),
+        new_plain_descriptor([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], dnnl_f32).unwrap(),
+        MemoryDescriptor::new([1, 32, 4, 4], dnnl_f32, format_tag::nChw16c).unwrap(),
+    ];
+    for md in descs {
+        let blob = md.get_blob().unwrap();
+        // SAFETY: `blob` is what `get_blob` returned, unchanged.
+        let copy = unsafe { MemoryDescriptor::new_from_blob(&blob) }.unwrap();
+        assert_eq!(copy, md);
+        assert_eq!(copy.query::<DimsQuery>(), md.query::<DimsQuery>());
+    }
+}
+
+#[test]
+fn test_empty_blob_is_rejected() {
+    // SAFETY: an empty blob is rejected before oneDNN reads it.
+    assert_eq!(
+        unsafe { MemoryDescriptor::new_from_blob(&[]) }.err(),
+        Some(DnnlError::InvalidArguments)
+    );
+}
+
+#[test]
+fn test_dims_query_for_every_rank() {
+    for ndims in 1..=12 {
+        let dims: Vec<i64> = (1..=ndims).collect();
+        let md = new_plain_descriptor(&dims, dnnl_f32).unwrap();
+        assert_eq!(md.query::<NDimsQuery>(), Ok(ndims as i32));
+        assert_eq!(md.query::<DimsQuery>(), Ok(dims));
+    }
+}

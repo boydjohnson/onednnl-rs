@@ -7,10 +7,7 @@ use {
         dnnl_memory_desc_get_blob, dnnl_memory_desc_get_size, dnnl_memory_desc_query,
         dnnl_memory_desc_t, dnnl_query_t, dnnl_status_t,
     },
-    std::{
-        alloc::{alloc, Layout},
-        ffi::c_void,
-    },
+    std::ffi::c_void,
 };
 
 /// Creates a descriptor with the plain (row-major) layout for `dims`, e.g.
@@ -86,9 +83,32 @@ impl MemoryDescriptor {
         }
     }
 
-    pub fn new_from_blob(blob: *mut u8) -> Result<Self, DnnlError> {
+    /// Recreates a descriptor from the bytes [`get_blob`](Self::get_blob)
+    /// returned.
+    ///
+    /// Returns [`DnnlError::InvalidArguments`] when `blob` is empty.
+    ///
+    /// # Safety
+    ///
+    /// `blob` must be exactly the bytes `get_blob` returned, from the same
+    /// oneDNN library. oneDNN's C API takes the blob without a length and
+    /// reads as many bytes as the blob's contents say, so truncated, altered
+    /// or foreign bytes make it read out of bounds.
+    ///
+    /// ```compile_fail,E0133
+    /// # use onednnl::memory::descriptor::{new_plain_descriptor, MemoryDescriptor};
+    /// # use onednnl_sys::dnnl_data_type_t::dnnl_f32;
+    /// let blob = new_plain_descriptor([3], dnnl_f32).unwrap().get_blob().unwrap();
+    /// let md = MemoryDescriptor::new_from_blob(&blob); // needs `unsafe`
+    /// ```
+    pub unsafe fn new_from_blob(blob: &[u8]) -> Result<Self, DnnlError> {
+        if blob.is_empty() {
+            return Err(DnnlError::InvalidArguments);
+        }
         let mut handle: dnnl_memory_desc_t = std::ptr::null_mut();
-        let status = unsafe { dnnl_memory_desc_create_with_blob(&mut handle, blob) };
+        // SAFETY: `blob` is non-empty and, by the caller's contract, a whole
+        // blob from `get_blob`.
+        let status = unsafe { dnnl_memory_desc_create_with_blob(&mut handle, blob.as_ptr()) };
 
         if status == dnnl_status_t::dnnl_success {
             Ok(Self { handle })
@@ -192,9 +212,10 @@ impl MemoryDescriptor {
     /// dbg!(&blob);
     /// assert!(blob.is_ok());
     ///
-    /// let mut blob = blob.unwrap();
+    /// let blob = blob.unwrap();
     ///
-    /// let md_1d_2 = MemoryDescriptor::new_from_blob(blob.as_mut_ptr());
+    /// // SAFETY: `blob` is what `get_blob` returned, unchanged.
+    /// let md_1d_2 = unsafe { MemoryDescriptor::new_from_blob(&blob) };
     ///
     /// assert!(md_1d_2.is_ok());
     ///
@@ -278,7 +299,7 @@ impl MemoryDescriptor {
     /// assert_eq!(md.query::<DataTypeQuery>(), Ok(dnnl_data_type_t::dnnl_f32));
     /// ```
     pub fn query<Q: Query>(&self) -> Result<Q::Output, DnnlError> {
-        Q::execute(self.handle)
+        Q::execute(self)
     }
 }
 
@@ -305,38 +326,68 @@ impl DataType {
     pub const F64: dnnl_data_type_t::Type = dnnl_data_type_t::dnnl_f64;
 }
 
-/// Trait representing a query to be performed
-pub trait Query {
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A query on a [`MemoryDescriptor`], run with [`MemoryDescriptor::query`].
+///
+/// The trait is sealed: the queries are [`NDimsQuery`], [`DimsQuery`] and
+/// [`DataTypeQuery`].
+///
+/// ```compile_fail,E0277
+/// use onednnl::{
+///     error::DnnlError,
+///     memory::descriptor::{MemoryDescriptor, Query},
+/// };
+///
+/// struct MyQuery;
+///
+/// impl Query for MyQuery {
+///     type Output = ();
+///     const QUERY: onednnl_sys::dnnl_query_t::Type = 0;
+///     fn execute(_: &MemoryDescriptor) -> Result<(), DnnlError> {
+///         Ok(())
+///     }
+/// }
+/// ```
+///
+/// [`Query::execute`] takes a descriptor, not a raw handle, so safe code
+/// can't query a dangling or null one:
+///
+/// ```compile_fail,E0308
+/// use onednnl::memory::descriptor::{NDimsQuery, Query};
+///
+/// let ndims = NDimsQuery::execute(std::ptr::null_mut());
+/// ```
+pub trait Query: sealed::Sealed {
     /// The output type associated with the query.
     type Output;
 
     /// The query (what) value.
     const QUERY: dnnl_query_t::Type;
 
-    /// Executes the query on the given memory descriptor and retrieves the result.
-    ///
-    /// # Arguments
-    ///
-    /// * `handle` - A reference to the `dnnl_memory_desc_t` handle.
-    ///
-    /// # Returns
-    ///
-    /// A `Result` containing the query output on success or a `DnnlError` on failure.
-    fn execute(handle: dnnl_memory_desc_t) -> Result<Self::Output, DnnlError>;
+    /// Runs the query on `desc`.
+    fn execute(desc: &MemoryDescriptor) -> Result<Self::Output, DnnlError>;
 }
 
 /// Query type for retrieving the number of dimensions.
 pub struct NDimsQuery;
 
+impl sealed::Sealed for NDimsQuery {}
+
 impl Query for NDimsQuery {
     type Output = i32;
     const QUERY: dnnl_query_t::Type = dnnl_query_t::dnnl_query_ndims_s32;
 
-    fn execute(handle: dnnl_memory_desc_t) -> Result<Self::Output, DnnlError> {
+    fn execute(desc: &MemoryDescriptor) -> Result<Self::Output, DnnlError> {
         unsafe {
             let mut result: i32 = 0;
-            let status =
-                dnnl_memory_desc_query(handle, Self::QUERY, &mut result as *mut i32 as *mut c_void);
+            let status = dnnl_memory_desc_query(
+                desc.handle,
+                Self::QUERY,
+                &mut result as *mut i32 as *mut c_void,
+            );
             if status != dnnl_status_t::dnnl_success {
                 return Err(status.into());
             }
@@ -346,51 +397,57 @@ impl Query for NDimsQuery {
 }
 
 /// Query type for retrieving the dimensions.
-use onednnl_sys::dnnl_query_t::dnnl_query_dims as QUERY_DIMS;
-
 pub struct DimsQuery;
+
+impl sealed::Sealed for DimsQuery {}
 
 impl Query for DimsQuery {
     type Output = Vec<dnnl_dim_t>;
-    const QUERY: dnnl_query_t::Type = QUERY_DIMS;
+    const QUERY: dnnl_query_t::Type = dnnl_query_t::dnnl_query_dims;
 
-    fn execute(handle: dnnl_memory_desc_t) -> Result<Self::Output, DnnlError> {
-        let ndims = NDimsQuery::execute(handle)? as usize;
+    fn execute(desc: &MemoryDescriptor) -> Result<Self::Output, DnnlError> {
+        let ndims = usize::try_from(NDimsQuery::execute(desc)?)
+            .ok()
+            .filter(|&n| n <= DNNL_MAX_NDIMS)
+            .ok_or(DnnlError::InvalidQueryOutput)?;
 
-        if ndims <= 0 || ndims > DNNL_MAX_NDIMS {
+        // oneDNN writes a pointer to the descriptor's own dims array; it
+        // stays valid while `desc` is borrowed.
+        let mut dims: *const dnnl_dim_t = std::ptr::null();
+        let status = unsafe {
+            dnnl_memory_desc_query(
+                desc.handle,
+                Self::QUERY,
+                &mut dims as *mut *const dnnl_dim_t as *mut c_void,
+            )
+        };
+
+        if status != dnnl_status_t::dnnl_success {
+            return Err(status.into());
+        }
+        if dims.is_null() {
             return Err(DnnlError::InvalidQueryOutput);
         }
-
-        let layout = Layout::array::<dnnl_dim_t>(ndims).unwrap();
-        let mut ptr = unsafe { alloc(layout) as *mut dnnl_dim_t };
-
-        let ptr_to_ptr = &mut ptr as *mut *mut dnnl_dim_t;
-
-        let status =
-            unsafe { dnnl_memory_desc_query(handle, Self::QUERY, ptr_to_ptr as *mut c_void) };
-
-        if status == dnnl_status_t::dnnl_success {
-            let dims = unsafe { std::slice::from_raw_parts(ptr, ndims) };
-
-            Ok(dims.to_vec())
-        } else {
-            Err(status.into())
-        }
+        // SAFETY: `dims` points to oneDNN's array of `DNNL_MAX_NDIMS` dims,
+        // of which the first `ndims` are set.
+        Ok(unsafe { std::slice::from_raw_parts(dims, ndims) }.to_vec())
     }
 }
 
 /// Query type for retrieving the data type.
 pub struct DataTypeQuery;
 
+impl sealed::Sealed for DataTypeQuery {}
+
 impl Query for DataTypeQuery {
     type Output = dnnl_data_type_t::Type;
     const QUERY: dnnl_query_t::Type = dnnl_query_t::dnnl_query_data_type;
 
-    fn execute(handle: dnnl_memory_desc_t) -> Result<Self::Output, DnnlError> {
+    fn execute(desc: &MemoryDescriptor) -> Result<Self::Output, DnnlError> {
         unsafe {
             let mut dtype: dnnl_data_type_t::Type = 0;
             let status = dnnl_memory_desc_query(
-                handle,
+                desc.handle,
                 Self::QUERY,
                 &mut dtype as *mut dnnl_data_type_t::Type as *mut c_void,
             );
