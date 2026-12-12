@@ -14,7 +14,7 @@ use {
         memory::{
             buffer::AlignedBuffer,
             descriptor::{new_plain_descriptor, DataType, MemoryDescriptor},
-            format_tag::x,
+            format_tag::FormatTag,
             Memory,
         },
         primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive, PropKind},
@@ -39,7 +39,7 @@ use {
 const LEN: usize = 1 << 22;
 
 fn desc(len: usize) -> MemoryDescriptor {
-    MemoryDescriptor::new([len as i64], dnnl_f32, x).unwrap()
+    MemoryDescriptor::new([len as i64], dnnl_f32, FormatTag::x).unwrap()
 }
 
 fn memory(engine: &Arc<Engine>, values: &[f32]) -> Memory<f32> {

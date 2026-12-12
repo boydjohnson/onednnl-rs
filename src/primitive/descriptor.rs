@@ -20,7 +20,7 @@ impl<C: PrimitiveConfig> PrimitiveDescriptor<C> {
     /// use {
     ///     onednnl::{
     ///         engine::Engine,
-    ///         memory::{descriptor::MemoryDescriptor, format_tag::x},
+    ///         memory::{descriptor::MemoryDescriptor, format_tag::FormatTag},
     ///         primitive::{attributes::PrimitiveAttributes, descriptor::PrimitiveDescriptor},
     ///         primitives::binary::{Binary, ForwardBinaryConfig},
     ///     },
@@ -31,9 +31,9 @@ impl<C: PrimitiveConfig> PrimitiveDescriptor<C> {
     ///
     /// let binary_config = ForwardBinaryConfig {
     ///     alg_kind: Binary::ADD,
-    ///     src0_desc: MemoryDescriptor::new([15], dnnl_f32, x).unwrap(),
-    ///     src1_desc: MemoryDescriptor::new([15], dnnl_f32, x).unwrap(),
-    ///     dst_desc: MemoryDescriptor::new([15], dnnl_f32, x).unwrap(),
+    ///     src0_desc: MemoryDescriptor::new([15], dnnl_f32, FormatTag::x).unwrap(),
+    ///     src1_desc: MemoryDescriptor::new([15], dnnl_f32, FormatTag::x).unwrap(),
+    ///     dst_desc: MemoryDescriptor::new([15], dnnl_f32, FormatTag::x).unwrap(),
     ///     attr: PrimitiveAttributes::new().unwrap(),
     /// };
     ///

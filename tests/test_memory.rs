@@ -4,7 +4,8 @@ use {
         engine::Engine,
         error::DnnlError,
         memory::{
-            buffer::AlignedBuffer, descriptor::MemoryDescriptor, format_tag::x, AnyMemory, Memory,
+            buffer::AlignedBuffer, descriptor::MemoryDescriptor, format_tag::FormatTag, AnyMemory,
+            Memory,
         },
         primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive},
         primitives::binary::{Binary, ForwardBinaryConfig},
@@ -18,7 +19,7 @@ use {
 };
 
 fn desc(data_type: dnnl_data_type_t::Type, len: i64) -> MemoryDescriptor {
-    MemoryDescriptor::new([len], data_type, x).unwrap()
+    MemoryDescriptor::new([len], data_type, FormatTag::x).unwrap()
 }
 
 /// Round-trips `values` through a user-buffer memory, and checks a library
