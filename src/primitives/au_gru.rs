@@ -1,46 +1,43 @@
 use {
     crate::{
         engine::Engine,
-        error::DnnlError,
+        error::{check, DnnlError},
         memory::descriptor::MemoryDescriptor,
         primitive::{
             attributes::PrimitiveAttributes, config::PrimitiveConfig,
-            descriptor::PrimitiveDescriptor, Backward, Forward, Operation, OperationType,
-            PropForwardTraining, PropType,
+            descriptor::PrimitiveDescriptor, PropKind,
         },
     },
     onednnl_sys::{
         dnnl_augru_backward_primitive_desc_create, dnnl_augru_forward_primitive_desc_create,
-        dnnl_rnn_direction_t, dnnl_status_t,
+        dnnl_primitive_desc_t, dnnl_prop_kind_t, dnnl_rnn_direction_t,
     },
-    std::{ffi::c_uint, marker::PhantomData, sync::Arc},
+    std::ffi::c_uint,
 };
 
 pub struct ForwardAuGruConfig {
-    direction: dnnl_rnn_direction_t::Type,
-    src_layer_desc: MemoryDescriptor,
-    src_iter_desc: MemoryDescriptor,
-    attention_desc: MemoryDescriptor,
-    weights_layer_desc: MemoryDescriptor,
-    weights_iter_desc: MemoryDescriptor,
-    bias_desc: MemoryDescriptor,
-    dst_layer_desc: MemoryDescriptor,
-    dst_iter_desc: MemoryDescriptor,
-    flags: c_uint,
-    attr: PrimitiveAttributes,
+    pub prop_kind: PropKind,
+    pub direction: dnnl_rnn_direction_t::Type,
+    pub src_layer_desc: MemoryDescriptor,
+    pub src_iter_desc: MemoryDescriptor,
+    pub attention_desc: MemoryDescriptor,
+    pub weights_layer_desc: MemoryDescriptor,
+    pub weights_iter_desc: MemoryDescriptor,
+    pub bias_desc: MemoryDescriptor,
+    pub dst_layer_desc: MemoryDescriptor,
+    pub dst_iter_desc: MemoryDescriptor,
+    pub flags: c_uint,
+    pub attr: PrimitiveAttributes,
 }
 
-impl<'a, P: PropType<Forward>> PrimitiveConfig<'a, Forward, P> for ForwardAuGruConfig {
-    fn create_primitive_desc(
-        self,
-        engine: Arc<Engine>,
-    ) -> Result<PrimitiveDescriptor<'a, Forward, P, ForwardAuGruConfig>, DnnlError> {
+impl PrimitiveConfig for ForwardAuGruConfig {
+    fn create_primitive_desc(&self, engine: &Engine) -> Result<dnnl_primitive_desc_t, DnnlError> {
         let mut handle = std::ptr::null_mut();
-        let status = unsafe {
+        check(unsafe {
             dnnl_augru_forward_primitive_desc_create(
                 &mut handle,
                 engine.handle,
-                P::KIND,
+                self.prop_kind.into(),
                 self.direction,
                 self.src_layer_desc.handle,
                 self.src_iter_desc.handle,
@@ -53,57 +50,45 @@ impl<'a, P: PropType<Forward>> PrimitiveConfig<'a, Forward, P> for ForwardAuGruC
                 self.flags,
                 self.attr.handle,
             )
-        };
-
-        if status == dnnl_status_t::dnnl_success {
-            Ok(PrimitiveDescriptor::<'a, Forward, P, ForwardAuGruConfig> {
-                handle,
-                config: self,
-
-                _marker_a: PhantomData,
-                _marker_d: PhantomData,
-                _marker_p: PhantomData,
-            })
-        } else {
-            Err(status.into())
-        }
+        })?;
+        Ok(handle)
     }
 }
 
 pub struct BackwardAuGruConfig<'a> {
-    direction: dnnl_rnn_direction_t::Type,
-    src_layer_desc: MemoryDescriptor,
-    src_iter_desc: MemoryDescriptor,
-    attention_desc: MemoryDescriptor,
-    weights_layer_desc: MemoryDescriptor,
-    weights_iter_desc: MemoryDescriptor,
-    bias_desc: MemoryDescriptor,
-    dst_layer_desc: MemoryDescriptor,
-    dst_iter_desc: MemoryDescriptor,
-    diff_src_layer_desc: MemoryDescriptor,
-    diff_src_iter_desc: MemoryDescriptor,
-    diff_attention_desc: MemoryDescriptor,
-    diff_weights_layer_desc: MemoryDescriptor,
-    diff_weights_iter_desc: MemoryDescriptor,
-    diff_bias_desc: MemoryDescriptor,
-    diff_dst_layer_desc: MemoryDescriptor,
-    diff_dst_iter_desc: MemoryDescriptor,
-    flags: c_uint,
-    hint_fwd_pd: &'a PrimitiveDescriptor<'a, Forward, PropForwardTraining, ForwardAuGruConfig>,
-    attr: PrimitiveAttributes,
+    pub direction: dnnl_rnn_direction_t::Type,
+    pub src_layer_desc: MemoryDescriptor,
+    pub src_iter_desc: MemoryDescriptor,
+    pub attention_desc: MemoryDescriptor,
+    pub weights_layer_desc: MemoryDescriptor,
+    pub weights_iter_desc: MemoryDescriptor,
+    pub bias_desc: MemoryDescriptor,
+    pub dst_layer_desc: MemoryDescriptor,
+    pub dst_iter_desc: MemoryDescriptor,
+    pub diff_src_layer_desc: MemoryDescriptor,
+    pub diff_src_iter_desc: MemoryDescriptor,
+    pub diff_attention_desc: MemoryDescriptor,
+    pub diff_weights_layer_desc: MemoryDescriptor,
+    pub diff_weights_iter_desc: MemoryDescriptor,
+    pub diff_bias_desc: MemoryDescriptor,
+    pub diff_dst_layer_desc: MemoryDescriptor,
+    pub diff_dst_iter_desc: MemoryDescriptor,
+    pub flags: c_uint,
+    /// The forward pass's descriptor, normally created with
+    /// [`PropKind::ForwardTraining`].
+    pub hint_fwd_pd: &'a PrimitiveDescriptor<ForwardAuGruConfig>,
+    pub attr: PrimitiveAttributes,
 }
 
-impl<'a, P: PropType<Backward>> PrimitiveConfig<'a, Backward, P> for BackwardAuGruConfig<'a> {
-    fn create_primitive_desc(
-        self,
-        engine: Arc<Engine>,
-    ) -> Result<PrimitiveDescriptor<'a, Backward, P, BackwardAuGruConfig<'a>>, DnnlError> {
+impl PrimitiveConfig for BackwardAuGruConfig<'_> {
+    fn create_primitive_desc(&self, engine: &Engine) -> Result<dnnl_primitive_desc_t, DnnlError> {
         let mut handle = std::ptr::null_mut();
-        let status = unsafe {
+        check(unsafe {
             dnnl_augru_backward_primitive_desc_create(
                 &mut handle,
                 engine.handle,
-                P::KIND,
+                // The only prop kind oneDNN accepts for RNN backward.
+                dnnl_prop_kind_t::dnnl_backward,
                 self.direction,
                 self.src_layer_desc.handle,
                 self.src_iter_desc.handle,
@@ -125,38 +110,7 @@ impl<'a, P: PropType<Backward>> PrimitiveConfig<'a, Backward, P> for BackwardAuG
                 self.hint_fwd_pd.handle,
                 self.attr.handle,
             )
-        };
-
-        if status == dnnl_status_t::dnnl_success {
-            Ok(
-                PrimitiveDescriptor::<'a, Backward, P, BackwardAuGruConfig<'a>> {
-                    handle,
-                    config: self,
-                    _marker_a: PhantomData,
-                    _marker_d: PhantomData,
-                    _marker_p: PhantomData,
-                },
-            )
-        } else {
-            Err(status.into())
-        }
+        })?;
+        Ok(handle)
     }
-}
-
-pub struct ForwardAuGru<P: PropType<Forward>> {
-    pub prop_type: P,
-}
-
-impl<P: PropType<Forward>> Operation<'_, Forward, P> for ForwardAuGru<P> {
-    const TYPE: OperationType = OperationType::Augru;
-    type OperationConfig = ForwardAuGruConfig;
-}
-
-pub struct BackwardAuGru<P: PropType<Backward>> {
-    pub prop_type: P,
-}
-
-impl<'a, P: PropType<Backward>> Operation<'a, Backward, P> for BackwardAuGru<P> {
-    const TYPE: OperationType = OperationType::Augru;
-    type OperationConfig = BackwardAuGruConfig<'a>;
 }

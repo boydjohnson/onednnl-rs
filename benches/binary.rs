@@ -12,8 +12,8 @@ use {
             format_tag::x,
             Memory,
         },
-        primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive, PropForwardInference},
-        primitives::binary::{Binary, ForwardBinary, ForwardBinaryConfig},
+        primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive},
+        primitives::binary::{Binary, ForwardBinaryConfig},
         set_primitive_cache_capacity,
         stream::Stream,
     },
@@ -42,11 +42,9 @@ fn binary_add(b: &mut Bencher) {
         attr: PrimitiveAttributes::new().unwrap(),
     };
 
-    let primitive = Primitive::<_, PropForwardInference, ForwardBinaryConfig>::new::<
-        ForwardBinary<_>,
-    >(binary_config, engine.clone());
+    let primitive = Primitive::new(binary_config, engine.clone());
     assert!(primitive.is_ok());
-    let mut primitive = primitive.unwrap();
+    let primitive = primitive.unwrap();
 
     let s0_buffer = AlignedBuffer::new(&[4.0f32, 5.0, 6.0]).unwrap().into();
 

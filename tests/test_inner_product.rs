@@ -1,5 +1,3 @@
-use onednnl::primitive::Backward;
-
 #[test]
 fn test_inner_product_nchw_to_nc_backprop() {
     use onednnl::{
@@ -13,13 +11,10 @@ fn test_inner_product_nchw_to_nc_backprop() {
             DNNL_ARG_BIAS, DNNL_ARG_DIFF_BIAS, DNNL_ARG_DIFF_DST, DNNL_ARG_DIFF_SRC,
             DNNL_ARG_DIFF_WEIGHTS, DNNL_ARG_DST, DNNL_ARG_SRC, DNNL_ARG_WEIGHTS,
         },
-        primitive::{
-            attributes::PrimitiveAttributes, ExecArg, Primitive, PropBackwardData,
-            PropBackwardWeights, PropForwardTraining,
-        },
+        primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive, PropKind},
         primitives::inner_product::{
-            BackwardDataInnerProduct, BackwardDataInnerProductConfig, BackwardWeightsInnerProduct,
-            BackwardWeightsInnerProductConfig, ForwardInnerProduct, ForwardInnerProductConfig,
+            BackwardDataInnerProductConfig, BackwardWeightsInnerProductConfig,
+            ForwardInnerProductConfig,
         },
         stream::Stream,
     };
@@ -92,6 +87,7 @@ fn test_inner_product_nchw_to_nc_backprop() {
     // ---------------------------------------------------
     // 3. Forward Inner Product
     let fwd_config = ForwardInnerProductConfig {
+        prop_kind: PropKind::ForwardTraining,
         src_desc: src_md.clone_desc().unwrap(),
         weights_desc: weights_md.clone_desc().unwrap(),
         bias_desc: bias_md.clone_desc().unwrap(),
@@ -100,14 +96,10 @@ fn test_inner_product_nchw_to_nc_backprop() {
     };
 
     // 3a. Create the forward primitive
-    let mut fwd_prim = Primitive::<_, PropForwardTraining, _>::new::<ForwardInnerProduct<_>>(
-        fwd_config,
-        engine.clone(),
-    )
-    .unwrap();
+    let fwd_prim = Primitive::new(fwd_config, engine.clone()).unwrap();
 
     // 3b. Execute forward
-    let fwd_desc = fwd_prim
+    fwd_prim
         .execute(
             &stream,
             vec![
@@ -129,7 +121,6 @@ fn test_inner_product_nchw_to_nc_backprop() {
                 },
             ],
         )
-        .unwrap()
         .unwrap();
     stream.wait().unwrap();
 
@@ -173,15 +164,12 @@ fn test_inner_product_nchw_to_nc_backprop() {
         diff_weights_desc: weights_md.clone_desc().unwrap(),
         diff_bias_desc: bias_md.clone_desc().unwrap(),
         diff_dst_desc: dst_md.clone_desc().unwrap(),
-        hint_fwd_pd: &fwd_desc, // from the forward primitive
+        hint_fwd_pd: fwd_prim.desc(), // from the forward primitive
         attr: PrimitiveAttributes::new().unwrap(),
     };
 
     // 4a. Create backward-weights primitive
-    let mut bwd_weights_prim = Primitive::<Backward, PropBackwardWeights, _>::new::<
-        BackwardWeightsInnerProduct,
-    >(bwd_weights_config, engine.clone())
-    .unwrap();
+    let bwd_weights_prim = Primitive::new(bwd_weights_config, engine.clone()).unwrap();
 
     // 4b. Execute backward-weights
     bwd_weights_prim
@@ -237,15 +225,12 @@ fn test_inner_product_nchw_to_nc_backprop() {
         diff_src_desc: src_md.clone_desc().unwrap(),
         weights_desc: weights_md.clone_desc().unwrap(),
         diff_dst_desc: dst_md.clone_desc().unwrap(),
-        hint_fwd_pd: &fwd_desc, // from forward pass
+        hint_fwd_pd: fwd_prim.desc(), // from forward pass
         attr: PrimitiveAttributes::new().unwrap(),
     };
 
     // 5a. Create backward-data primitive
-    let mut bwd_data_prim = Primitive::<Backward, PropBackwardData, _>::new::<
-        BackwardDataInnerProduct,
-    >(bwd_data_config, engine.clone())
-    .unwrap();
+    let bwd_data_prim = Primitive::new(bwd_data_config, engine.clone()).unwrap();
 
     // 5b. Execute backward-data
     bwd_data_prim

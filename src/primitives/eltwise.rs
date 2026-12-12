@@ -1,20 +1,21 @@
 use {
     crate::{
+        engine::Engine,
+        error::{check, DnnlError},
         memory::descriptor::MemoryDescriptor,
         primitive::{
             attributes::PrimitiveAttributes, config::PrimitiveConfig,
-            descriptor::PrimitiveDescriptor, Backward, Forward, Operation, OperationType,
-            PropBackward, PropForwardTraining, PropType,
+            descriptor::PrimitiveDescriptor, PropKind,
         },
     },
     onednnl_sys::{
         dnnl_alg_kind_t, dnnl_eltwise_backward_primitive_desc_create,
-        dnnl_eltwise_forward_primitive_desc_create, dnnl_status_t,
+        dnnl_eltwise_forward_primitive_desc_create, dnnl_primitive_desc_t,
     },
-    std::marker::PhantomData,
 };
 
 pub struct ForwardEltwiseConfig {
+    pub prop_kind: PropKind,
     pub alg_kind: dnnl_alg_kind_t::Type,
     pub src_desc: MemoryDescriptor,
     pub dst_desc: MemoryDescriptor,
@@ -23,20 +24,14 @@ pub struct ForwardEltwiseConfig {
     pub attr: PrimitiveAttributes,
 }
 
-impl<'a, P: PropType<Forward>> PrimitiveConfig<'a, Forward, P> for ForwardEltwiseConfig {
-    fn create_primitive_desc(
-        self,
-        engine: std::sync::Arc<crate::engine::Engine>,
-    ) -> Result<
-        crate::primitive::descriptor::PrimitiveDescriptor<'a, Forward, P, ForwardEltwiseConfig>,
-        crate::error::DnnlError,
-    > {
+impl PrimitiveConfig for ForwardEltwiseConfig {
+    fn create_primitive_desc(&self, engine: &Engine) -> Result<dnnl_primitive_desc_t, DnnlError> {
         let mut handle = std::ptr::null_mut();
-        let status = unsafe {
+        check(unsafe {
             dnnl_eltwise_forward_primitive_desc_create(
                 &mut handle,
                 engine.handle,
-                P::KIND,
+                self.prop_kind.into(),
                 self.alg_kind,
                 self.src_desc.handle,
                 self.dst_desc.handle,
@@ -44,22 +39,8 @@ impl<'a, P: PropType<Forward>> PrimitiveConfig<'a, Forward, P> for ForwardEltwis
                 self.beta,
                 self.attr.handle,
             )
-        };
-
-        if status == dnnl_status_t::dnnl_success {
-            Ok(
-                PrimitiveDescriptor::<'a, Forward, P, ForwardEltwiseConfig> {
-                    handle,
-                    config: self,
-
-                    _marker_a: PhantomData,
-                    _marker_d: PhantomData,
-                    _marker_p: PhantomData,
-                },
-            )
-        } else {
-            Err(status.into())
-        }
+        })?;
+        Ok(handle)
     }
 }
 
@@ -110,26 +91,16 @@ pub struct BackwardEltwiseConfig<'a> {
     pub data_desc: MemoryDescriptor,
     pub alpha: f32,
     pub beta: f32,
-    pub forward_hint_desc:
-        &'a PrimitiveDescriptor<'a, Forward, PropForwardTraining, ForwardEltwiseConfig>,
+    /// The forward pass's descriptor, normally created with
+    /// [`PropKind::ForwardTraining`].
+    pub forward_hint_desc: &'a PrimitiveDescriptor<ForwardEltwiseConfig>,
     pub attr: PrimitiveAttributes,
 }
 
-impl<'a> PrimitiveConfig<'a, Backward, PropBackward> for BackwardEltwiseConfig<'a> {
-    fn create_primitive_desc(
-        self,
-        engine: std::sync::Arc<crate::engine::Engine>,
-    ) -> Result<
-        crate::primitive::descriptor::PrimitiveDescriptor<
-            'a,
-            Backward,
-            PropBackward,
-            BackwardEltwiseConfig<'a>,
-        >,
-        crate::error::DnnlError,
-    > {
+impl PrimitiveConfig for BackwardEltwiseConfig<'_> {
+    fn create_primitive_desc(&self, engine: &Engine) -> Result<dnnl_primitive_desc_t, DnnlError> {
         let mut handle = std::ptr::null_mut();
-        let status = unsafe {
+        check(unsafe {
             dnnl_eltwise_backward_primitive_desc_create(
                 &mut handle,
                 engine.handle,
@@ -142,40 +113,7 @@ impl<'a> PrimitiveConfig<'a, Backward, PropBackward> for BackwardEltwiseConfig<'
                 self.forward_hint_desc.handle,
                 self.attr.handle,
             )
-        };
-
-        if status == dnnl_status_t::dnnl_success {
-            Ok(
-                PrimitiveDescriptor::<'a, Backward, PropBackward, BackwardEltwiseConfig<'a>> {
-                    handle,
-                    config: self,
-
-                    _marker_a: PhantomData,
-                    _marker_d: PhantomData,
-                    _marker_p: PhantomData,
-                },
-            )
-        } else {
-            Err(status.into())
-        }
+        })?;
+        Ok(handle)
     }
-}
-
-pub struct ForwardEltwise<P: PropType<Forward>> {
-    pub prop_type: P,
-}
-
-impl<P: PropType<Forward>> Operation<'_, Forward, P> for ForwardEltwise<P> {
-    const TYPE: OperationType = OperationType::Eltwise;
-
-    type OperationConfig = ForwardEltwiseConfig;
-}
-
-pub struct BackwardEltwise<T: PropType<Backward>> {
-    pub prop_type: T,
-}
-
-impl<'a> Operation<'a, Backward, PropBackward> for BackwardEltwise<PropBackward> {
-    const TYPE: OperationType = OperationType::Eltwise;
-    type OperationConfig = BackwardEltwiseConfig<'a>;
 }

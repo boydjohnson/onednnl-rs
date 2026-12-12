@@ -8,13 +8,11 @@ use {
             format_tag::{abc, abcd, x},
             Memory,
         },
-        primitive::{
-            attributes::PrimitiveAttributes, ExecArg, Forward, Primitive, PropForwardInference,
-        },
+        primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive},
         primitives::{
-            binary::{Binary, ForwardBinary, ForwardBinaryConfig},
-            matmul::{ForwardMatMul, ForwardMatMulConfig},
-            reduction::{ForwardReduction, ForwardReductionConfig, Reduction},
+            binary::{Binary, ForwardBinaryConfig},
+            matmul::ForwardMatMulConfig,
+            reduction::{ForwardReductionConfig, Reduction},
         },
         stream::Stream,
     },
@@ -42,12 +40,9 @@ pub fn test_smoke_binary_add() {
     };
 
     // Create the primitive
-    let primitive = Primitive::<_, PropForwardInference, _>::new::<ForwardBinary<_>>(
-        binary_config,
-        engine.clone(),
-    );
+    let primitive = Primitive::new(binary_config, engine.clone());
     assert!(primitive.is_ok());
-    let mut primitive = primitive.unwrap();
+    let primitive = primitive.unwrap();
 
     let s0_buffer = AlignedBuffer::new(&[4.0f32, 5.0, 6.0]).unwrap().into();
 
@@ -137,11 +132,8 @@ pub fn test_smoke_matmul() {
 
     // Step 5: Create and Configure the MatMul Primitive
     // Instantiate the matmul primitive using the configuration
-    let mut primitive = Primitive::<_, PropForwardInference, _>::new::<ForwardMatMul<_>>(
-        matmul_config,
-        engine.clone(),
-    )
-    .expect("Failed to create MatMul primitive");
+    let primitive =
+        Primitive::new(matmul_config, engine.clone()).expect("Failed to create MatMul primitive");
 
     // Step 6: Create Memory Objects
     // Wrap the buffers into oneDNN Memory objects
@@ -244,11 +236,9 @@ pub fn test_reduction_smoke() {
     };
 
     // Create the primitive
-    let primitive = Primitive::<Forward, PropForwardInference, ForwardReductionConfig>::new::<
-        ForwardReduction,
-    >(reduction_config, engine.clone());
+    let primitive = Primitive::new(reduction_config, engine.clone());
     assert!(primitive.is_ok());
-    let mut primitive = primitive.unwrap();
+    let primitive = primitive.unwrap();
 
     let src_buffer = AlignedBuffer::new(&[1.0f32, 2.0, 3.0]).unwrap().into();
 

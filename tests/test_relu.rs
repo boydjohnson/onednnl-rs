@@ -7,13 +7,8 @@ use onednnl::{
         Memory,
     },
     onednnl_sys::{DNNL_ARG_DIFF_DST, DNNL_ARG_DIFF_SRC, DNNL_ARG_DST, DNNL_ARG_SRC},
-    primitive::{
-        attributes::PrimitiveAttributes, Backward, ExecArg, Primitive, PropBackward,
-        PropForwardTraining,
-    },
-    primitives::eltwise::{
-        BackwardEltwise, BackwardEltwiseConfig, ForwardEltwise, ForwardEltwiseConfig, Unary,
-    },
+    primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive, PropKind},
+    primitives::eltwise::{BackwardEltwiseConfig, ForwardEltwiseConfig, Unary},
     stream::Stream,
 };
 
@@ -34,6 +29,7 @@ fn test_relu_forward_backward() {
     let dst_md = new_plain_descriptor(dims, DataType::F32).unwrap();
 
     let forward_config = ForwardEltwiseConfig {
+        prop_kind: PropKind::ForwardTraining,
         alg_kind: Unary::RELU, // ReLU forward
         src_desc: src_md.clone_desc().unwrap(),
         dst_desc: dst_md.clone_desc().unwrap(),
@@ -43,10 +39,7 @@ fn test_relu_forward_backward() {
     };
 
     // 3b. Create the forward primitive
-    let mut fwd_prim = Primitive::<_, PropForwardTraining, ForwardEltwiseConfig>::new::<
-        ForwardEltwise<_>,
-    >(forward_config, engine.clone())
-    .unwrap();
+    let fwd_prim = Primitive::new(forward_config, engine.clone()).unwrap();
 
     // 3c. Allocate memory for the forward result
 
@@ -62,7 +55,7 @@ fn test_relu_forward_backward() {
     let stream = Stream::new(engine.clone()).unwrap();
 
     // 3d. Execute forward ReLU
-    let fwd_desc = fwd_prim
+    fwd_prim
         .execute(
             &stream,
             vec![
@@ -76,7 +69,6 @@ fn test_relu_forward_backward() {
                 },
             ],
         )
-        .unwrap()
         .unwrap();
 
     stream.wait().unwrap();
@@ -119,15 +111,12 @@ fn test_relu_forward_backward() {
         data_desc: dst_mem.desc.clone_desc().unwrap(), // "data_desc" is typically the forward data or forward dst
         alpha: 0.0,
         beta: 0.0,
-        forward_hint_desc: &fwd_desc,
+        forward_hint_desc: fwd_prim.desc(),
         attr: PrimitiveAttributes::new().unwrap(),
     };
 
     // 5b. Create the backward primitive
-    let mut bwd_prim = Primitive::<Backward, PropBackward, BackwardEltwiseConfig>::new::<
-        BackwardEltwise<_>,
-    >(bwd_config, engine.clone())
-    .unwrap();
+    let bwd_prim = Primitive::new(bwd_config, engine.clone()).unwrap();
 
     let diff_dst_mem =
         Memory::new_with_user_buffer(engine.clone(), diff_dst_md, diff_dst_data).unwrap();
