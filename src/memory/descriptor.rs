@@ -1,5 +1,5 @@
 use {
-    super::format_tag::{self, FormatTag},
+    super::format_tag::FormatTag,
     crate::error::DnnlError,
     onednnl_sys::{
         dnnl_data_type_t, dnnl_dim_t, dnnl_memory_desc_clone, dnnl_memory_desc_create_with_blob,
@@ -11,7 +11,7 @@ use {
 };
 
 /// Creates a descriptor with the plain (row-major) layout for `dims`, e.g.
-/// [`format_tag::abcd`] for 4 dims.
+/// [`FormatTag::abcd`] for 4 dims.
 ///
 /// Returns [`DnnlError::InvalidArguments`] when `dims` is empty or has more
 /// than 12 dimensions.
@@ -37,23 +37,20 @@ impl MemoryDescriptor {
     ///
     /// ```
     /// use {
-    ///     onednnl::memory::{
-    ///         descriptor::MemoryDescriptor,
-    ///         format_tag::{ab, abcd, x},
-    ///     },
+    ///     onednnl::memory::{descriptor::MemoryDescriptor, format_tag::FormatTag},
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, FormatTag::x);
     ///
     /// assert!(md_1d.is_ok());
     ///
-    /// let md_2d = MemoryDescriptor::new([2, 3], dnnl_f32, ab);
+    /// let md_2d = MemoryDescriptor::new([2, 3], dnnl_f32, FormatTag::ab);
     ///
     /// assert!(md_2d.is_ok());
     ///
     /// // A 4D tag doesn't fit 2 dims.
-    /// assert!(MemoryDescriptor::new([2, 3], dnnl_f32, abcd).is_err());
+    /// assert!(MemoryDescriptor::new([2, 3], dnnl_f32, FormatTag::abcd).is_err());
     /// ```
     pub fn new(
         dims: impl AsRef<[dnnl_dim_t]>,
@@ -126,21 +123,18 @@ impl MemoryDescriptor {
     /// assert!(md.is_ok());
     /// ```
     pub fn new_any(dims: &[i64], data_type: dnnl_data_type_t::Type) -> Result<Self, DnnlError> {
-        Self::new(dims, data_type, format_tag::any)
+        Self::new(dims, data_type, FormatTag::any)
     }
 
     /// Clones the memory descriptor.
     ///
     /// ```
     /// use {
-    ///     onednnl::memory::{
-    ///         descriptor::MemoryDescriptor,
-    ///         format_tag::{ab, x},
-    ///     },
+    ///     onednnl::memory::{descriptor::MemoryDescriptor, format_tag::FormatTag},
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, FormatTag::x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -165,14 +159,11 @@ impl MemoryDescriptor {
     /// Checks if two memory descriptors are equal.
     /// ```
     /// use {
-    ///     onednnl::memory::{
-    ///         descriptor::MemoryDescriptor,
-    ///         format_tag::{ab, x},
-    ///     },
+    ///     onednnl::memory::{descriptor::MemoryDescriptor, format_tag::FormatTag},
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, FormatTag::x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -195,14 +186,11 @@ impl MemoryDescriptor {
     /// Retrieves the blob associated with the memory descriptor.
     /// ```
     /// use {
-    ///     onednnl::memory::{
-    ///         descriptor::MemoryDescriptor,
-    ///         format_tag::{ab, x},
-    ///     },
+    ///     onednnl::memory::{descriptor::MemoryDescriptor, format_tag::FormatTag},
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, FormatTag::x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -252,14 +240,11 @@ impl MemoryDescriptor {
     ///
     /// ```
     /// use {
-    ///     onednnl::memory::{
-    ///         descriptor::MemoryDescriptor,
-    ///         format_tag::{ab, x},
-    ///     },
+    ///     onednnl::memory::{descriptor::MemoryDescriptor, format_tag::FormatTag},
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     /// };
     ///
-    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, x);
+    /// let md_1d = MemoryDescriptor::new([15], dnnl_f32, FormatTag::x);
     ///
     /// assert!(md_1d.is_ok());
     ///
@@ -287,12 +272,17 @@ impl MemoryDescriptor {
     /// use {
     ///     onednnl::memory::{
     ///         descriptor::{DataTypeQuery, DimsQuery, MemoryDescriptor, NDimsQuery},
-    ///         format_tag::abcd,
+    ///         format_tag::FormatTag,
     ///     },
     ///     onednnl_sys::dnnl_data_type_t,
     /// };
     ///
-    /// let md = MemoryDescriptor::new([1, 3, 228, 228], dnnl_data_type_t::dnnl_f32, abcd).unwrap();
+    /// let md = MemoryDescriptor::new(
+    ///     [1, 3, 228, 228],
+    ///     dnnl_data_type_t::dnnl_f32,
+    ///     FormatTag::abcd,
+    /// )
+    /// .unwrap();
     ///
     /// assert_eq!(md.query::<NDimsQuery>(), Ok(4));
     /// assert_eq!(md.query::<DimsQuery>(), Ok(vec![1, 3, 228, 228]));

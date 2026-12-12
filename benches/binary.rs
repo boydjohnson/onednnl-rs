@@ -9,7 +9,7 @@ use {
             buffer::AlignedBuffer,
             data_type_size,
             descriptor::{DataType, MemoryDescriptor},
-            format_tag::x,
+            format_tag::FormatTag,
             Memory,
         },
         primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive},
@@ -30,9 +30,9 @@ fn binary_add(b: &mut Bencher) {
 
     let stream = Arc::new(Stream::new(engine.clone()).unwrap());
 
-    let src0_desc = MemoryDescriptor::new([3], DataType::F32, x).unwrap();
-    let src1_desc = MemoryDescriptor::new([3], DataType::F32, x).unwrap();
-    let dst_desc = MemoryDescriptor::new([3], DataType::F32, x).unwrap();
+    let src0_desc = MemoryDescriptor::new([3], DataType::F32, FormatTag::x).unwrap();
+    let src1_desc = MemoryDescriptor::new([3], DataType::F32, FormatTag::x).unwrap();
+    let dst_desc = MemoryDescriptor::new([3], DataType::F32, FormatTag::x).unwrap();
 
     let binary_config = ForwardBinaryConfig {
         alg_kind: Binary::ADD,

@@ -28,7 +28,6 @@ pub const DNNL_MEMORY_ALLOCATE: *mut c_void = (usize::MAX) as *mut c_void;
 
 pub mod buffer;
 pub mod descriptor;
-#[allow(non_upper_case_globals)]
 pub mod format_tag;
 
 /// Where a memory's data lives. Private: the handle points into it, so
@@ -59,7 +58,7 @@ enum Buffer<T> {
 /// use {
 ///     onednnl::{
 ///         engine::Engine,
-///         memory::{descriptor::MemoryDescriptor, format_tag::x, Memory},
+///         memory::{descriptor::MemoryDescriptor, format_tag::FormatTag, Memory},
 ///     },
 ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
 /// };
@@ -67,10 +66,10 @@ enum Buffer<T> {
 /// let engine = Engine::new(Engine::CPU, 0).unwrap();
 /// let mut memory = Memory::<f32>::new_with_library_buffer(
 ///     engine,
-///     MemoryDescriptor::new([3], dnnl_f32, x).unwrap(),
+///     MemoryDescriptor::new([3], dnnl_f32, FormatTag::x).unwrap(),
 /// )
 /// .unwrap();
-/// memory.desc = MemoryDescriptor::new([1000], dnnl_f32, x).unwrap();
+/// memory.desc = MemoryDescriptor::new([1000], dnnl_f32, FormatTag::x).unwrap();
 /// ```
 #[derive(Debug)]
 pub struct Memory<T: Element> {
@@ -110,7 +109,7 @@ impl<T: Element> Memory<T> {
     ///         error::DnnlError,
     ///         memory::{
     ///             buffer::AlignedBuffer, data_type_size, descriptor::MemoryDescriptor,
-    ///             format_tag::abcdef, Memory,
+    ///             format_tag::FormatTag, Memory,
     ///         },
     ///     },
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
@@ -121,7 +120,7 @@ impl<T: Element> Memory<T> {
     ///
     /// let dims = [1, 3, 224, 224, 112, 112];
     ///
-    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, abcdef).unwrap();
+    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, FormatTag::abcdef).unwrap();
     /// let mut buffer =
     ///     AlignedBuffer::<f32>::zeroed(mem_desc.get_size() / data_type_size(dnnl_f32)).unwrap();
     /// let memory = Memory::new_with_user_buffer(Arc::clone(&engine), mem_desc, buffer);
@@ -190,7 +189,7 @@ impl<T: Element> Memory<T> {
     ///     onednnl::{
     ///         engine::Engine,
     ///         error::DnnlError,
-    ///         memory::{descriptor::MemoryDescriptor, format_tag::abcd, Memory},
+    ///         memory::{descriptor::MemoryDescriptor, format_tag::FormatTag, Memory},
     ///     },
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     ///     std::{ffi::c_void, sync::Arc},
@@ -200,7 +199,7 @@ impl<T: Element> Memory<T> {
     ///
     /// let dims = [1, 3, 224, 224];
     ///
-    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, abcd).unwrap();
+    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, FormatTag::abcd).unwrap();
     ///
     /// let memory = Memory::<f32>::new_with_library_buffer(Arc::clone(&engine), mem_desc);
     /// assert!(memory.is_ok());
@@ -244,7 +243,7 @@ impl<T: Element> Memory<T> {
     ///     onednnl::{
     ///         engine::Engine,
     ///         error::DnnlError,
-    ///         memory::{descriptor::MemoryDescriptor, format_tag::abcdef, Memory},
+    ///         memory::{descriptor::MemoryDescriptor, format_tag::FormatTag, Memory},
     ///     },
     ///     onednnl_sys::dnnl_data_type_t::dnnl_f32,
     ///     std::{ffi::c_void, sync::Arc},
@@ -254,7 +253,7 @@ impl<T: Element> Memory<T> {
     ///
     /// let dims = [1, 3, 224, 224, 112, 112];
     ///
-    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, abcdef).unwrap();
+    /// let mem_desc = MemoryDescriptor::new(dims, dnnl_f32, FormatTag::abcdef).unwrap();
     ///
     /// let memory = Memory::<f32>::new_without_buffer(Arc::clone(&engine), mem_desc);
     /// assert!(memory.is_ok());
