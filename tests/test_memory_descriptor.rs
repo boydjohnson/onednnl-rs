@@ -69,7 +69,14 @@ fn test_blob_round_trip() {
     let descs = [
         new_plain_descriptor([7], dnnl_f32).unwrap(),
         new_plain_descriptor([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], dnnl_f32).unwrap(),
-        MemoryDescriptor::new([1, 32, 4, 4], dnnl_f32, format_tag::nChw16c).unwrap(),
+        // `from_raw` keeps this test independent of how the tag constants are
+        // spelled.
+        MemoryDescriptor::new(
+            [1, 32, 4, 4],
+            dnnl_f32,
+            FormatTag::from_raw(dnnl_format_tag_t::dnnl_nChw16c),
+        )
+        .unwrap(),
     ];
     for md in descs {
         let blob = md.get_blob().unwrap();
