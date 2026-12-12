@@ -61,7 +61,7 @@ impl<C: PrimitiveConfig> Primitive<C> {
     /// use {
     ///     onednnl::{
     ///         engine::Engine,
-    ///         memory::{descriptor::MemoryDescriptor, format_tag::x},
+    ///         memory::{descriptor::MemoryDescriptor, format_tag::FormatTag},
     ///         primitive::{attributes::PrimitiveAttributes, Primitive},
     ///         primitives::binary::{Binary, ForwardBinaryConfig},
     ///     },
@@ -72,9 +72,9 @@ impl<C: PrimitiveConfig> Primitive<C> {
     ///
     /// let binary_config = ForwardBinaryConfig {
     ///     alg_kind: Binary::ADD,
-    ///     src0_desc: MemoryDescriptor::new([15], dnnl_f32, x).unwrap(),
-    ///     src1_desc: MemoryDescriptor::new([15], dnnl_f32, x).unwrap(),
-    ///     dst_desc: MemoryDescriptor::new([15], dnnl_f32, x).unwrap(),
+    ///     src0_desc: MemoryDescriptor::new([15], dnnl_f32, FormatTag::x).unwrap(),
+    ///     src1_desc: MemoryDescriptor::new([15], dnnl_f32, FormatTag::x).unwrap(),
+    ///     dst_desc: MemoryDescriptor::new([15], dnnl_f32, FormatTag::x).unwrap(),
     ///     attr: PrimitiveAttributes::new().unwrap(),
     /// };
     ///
@@ -279,7 +279,9 @@ enum Access {
 /// use {
 ///     onednnl::{
 ///         engine::Engine,
-///         memory::{buffer::AlignedBuffer, descriptor::MemoryDescriptor, format_tag::x, Memory},
+///         memory::{
+///             buffer::AlignedBuffer, descriptor::MemoryDescriptor, format_tag::FormatTag, Memory,
+///         },
 ///         primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive},
 ///         primitives::binary::{Binary, ForwardBinaryConfig},
 ///         stream::Stream,
@@ -288,7 +290,7 @@ enum Access {
 /// };
 ///
 /// let engine = Engine::new(Engine::CPU, 0).unwrap();
-/// let desc = || MemoryDescriptor::new([3], dnnl_f32, x).unwrap();
+/// let desc = || MemoryDescriptor::new([3], dnnl_f32, FormatTag::x).unwrap();
 /// let memory = |values: &[f32]| {
 ///     Memory::new_with_user_buffer(engine.clone(), desc(), AlignedBuffer::new(values).unwrap())
 ///         .unwrap()
@@ -327,7 +329,7 @@ enum Access {
 /// use {
 ///     onednnl::{
 ///         engine::Engine,
-///         memory::{buffer::AlignedBuffer, descriptor::MemoryDescriptor, format_tag::x, Memory},
+///         memory::{buffer::AlignedBuffer, descriptor::MemoryDescriptor, format_tag::FormatTag, Memory},
 ///         primitive::{attributes::PrimitiveAttributes, ExecArg, Primitive},
 ///         primitives::binary::{Binary, ForwardBinaryConfig},
 ///         stream::Stream,
@@ -336,7 +338,7 @@ enum Access {
 /// };
 ///
 /// let engine = Engine::new(Engine::CPU, 0).unwrap();
-/// let desc = || MemoryDescriptor::new([3], dnnl_f32, x).unwrap();
+/// let desc = || MemoryDescriptor::new([3], dnnl_f32, FormatTag::x).unwrap();
 /// let memory = |values: &[f32]| {
 ///     Memory::new_with_user_buffer(engine.clone(), desc(), AlignedBuffer::new(values).unwrap())
 ///         .unwrap()
