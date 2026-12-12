@@ -34,12 +34,19 @@ impl OneDNNGraphOp {
         dnnl_graph_op_kind_t::dnnl_graph_op_static_reshape;
     pub const REORDER: OneDNNGraphOpType = dnnl_graph_op_kind_t::dnnl_graph_op_reorder;
 
+    /// Creates an op of `kind`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DnnlError::InvalidArguments`] if `verbose_name` contains an
+    /// interior NUL byte, or the oneDNN error if creation fails.
     pub fn new(
         id: usize,
         kind: OneDNNGraphOpType,
         verbose_name: impl AsRef<str>,
     ) -> Result<Self, DnnlError> {
-        let c_string = CString::new(verbose_name.as_ref()).unwrap();
+        let c_string =
+            CString::new(verbose_name.as_ref()).map_err(|_| DnnlError::InvalidArguments)?;
 
         let mut handle = std::ptr::null_mut();
         let status = unsafe { dnnl_graph_op_create(&mut handle, id, kind, c_string.as_ptr()) };
@@ -68,6 +75,12 @@ impl OneDNNGraphOp {
         }
     }
 
+    /// Sets attribute `name` to `value`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DnnlError::InvalidArguments`] if a [`AttrValue::Str`] value
+    /// contains an interior NUL byte, or the oneDNN error if setting fails.
     pub fn set_attribute(
         &mut self,
         name: &dnnl_graph_op_attr_t::Type,
@@ -85,7 +98,8 @@ impl OneDNNGraphOp {
             },
             AttrValue::Str(value) => {
                 let l = value.len();
-                let c_string = CString::new(value.as_str()).unwrap();
+                let c_string =
+                    CString::new(value.as_str()).map_err(|_| DnnlError::InvalidArguments)?;
                 unsafe { dnnl_graph_op_set_attr_str(self.handle, *name, c_string.as_ptr(), l) }
             }
         };
