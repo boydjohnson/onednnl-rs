@@ -44,7 +44,7 @@ fn test_relu_forward_backward() {
     // 3c. Allocate memory for the forward result
 
     let a_buffer =
-        AlignedBuffer::zeroed(dst_md.get_size() / data_type_size(DataType::F32)).unwrap();
+        AlignedBuffer::<f32>::zeroed(dst_md.get_size() / data_type_size(DataType::F32)).unwrap();
 
     let dst_mem = Memory::new_with_user_buffer(engine.clone(), dst_md, a_buffer).unwrap();
 
@@ -96,7 +96,7 @@ fn test_relu_forward_backward() {
     //
     //    We'll define "diff_dst" as if the gradient from the next layer is all 1.0:
     //    shape = [2, 3], so all ones => [1,1,1,1,1,1].
-    let diff_dst_data = AlignedBuffer::new(&vec![1.0; src_data.len()]).unwrap();
+    let diff_dst_data = AlignedBuffer::new(&vec![1.0f32; src_data.len()]).unwrap();
     let diff_dst_md = src_mem.desc.clone_desc().unwrap();
 
     //    We'll store the result of the backward pass (the gradient w.r.t src) in diff_src
@@ -122,7 +122,8 @@ fn test_relu_forward_backward() {
         Memory::new_with_user_buffer(engine.clone(), diff_dst_md, diff_dst_data).unwrap();
 
     let a_buffer =
-        AlignedBuffer::zeroed(diff_src_md.get_size() / data_type_size(DataType::F32)).unwrap();
+        AlignedBuffer::<f32>::zeroed(diff_src_md.get_size() / data_type_size(DataType::F32))
+            .unwrap();
 
     let diff_src_mem = Memory::new_with_user_buffer(engine.clone(), diff_src_md, a_buffer).unwrap();
 
