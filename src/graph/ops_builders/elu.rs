@@ -1,5 +1,5 @@
 use onednnl_sys::{
-    dnnl_graph_op_attr_t::dnnl_graph_op_attr_epsilon, dnnl_graph_op_kind_t::dnnl_graph_op_elu,
+    dnnl_graph_op_attr_t::dnnl_graph_op_attr_alpha, dnnl_graph_op_kind_t::dnnl_graph_op_elu,
 };
 
 use crate::graph::{
@@ -20,6 +20,6 @@ impl OpSpec for EluSpec {
 
 impl From<EluAttrs> for RequiredAttrs {
     fn from(attrs: EluAttrs) -> Self {
-        RequiredAttrs::Some(vec![(dnnl_graph_op_attr_epsilon, vec![attrs.alpha].into())])
+        RequiredAttrs::Some(vec![(dnnl_graph_op_attr_alpha, vec![attrs.alpha].into())])
     }
 }

@@ -133,7 +133,7 @@ impl OneDNNGraphPartition {
             .map(|e| &e.handle as *const dnnl_graph_logical_tensor_t)
             .collect::<Vec<_>>();
 
-        let cp = CompiledPartition::create(self)?;
+        let mut cp = CompiledPartition::create(self)?;
 
         let status = unsafe {
             dnnl_graph_partition_compile(
@@ -149,6 +149,7 @@ impl OneDNNGraphPartition {
         if status != dnnl_status_t::dnnl_success {
             return Err(status.into());
         }
+        cp.record_ports(&input_logical_tensors, &output_logical_tensors)?;
         Ok(cp)
     }
 }
