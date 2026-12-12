@@ -1,14 +1,16 @@
 #![allow(non_snake_case)]
 use {
-    crate::{engine::Engine, error::DnnlError},
+    crate::{
+        element::Element,
+        engine::Engine,
+        error::{check, DnnlError},
+    },
     buffer::AlignedBuffer,
-    descriptor::MemoryDescriptor,
+    descriptor::{DataTypeQuery, MemoryDescriptor},
     onednnl_sys::{
-        dnnl_data_type_size,
-        dnnl_data_type_t::{self, dnnl_f32},
-        dnnl_engine_kind_t, dnnl_memory, dnnl_memory_create, dnnl_memory_destroy,
-        dnnl_memory_get_data_handle, dnnl_memory_t, dnnl_status_t, DNNL_GPU_RUNTIME,
-        DNNL_RUNTIME_OCL, DNNL_RUNTIME_SYCL,
+        dnnl_data_type_size, dnnl_data_type_t, dnnl_engine_kind_t, dnnl_memory, dnnl_memory_create,
+        dnnl_memory_destroy, dnnl_memory_get_data_handle, dnnl_memory_t, dnnl_status_t,
+        DNNL_GPU_RUNTIME, DNNL_RUNTIME_OCL, DNNL_RUNTIME_SYCL,
     },
     std::{ffi::c_void, sync::Arc},
 };
@@ -36,36 +38,43 @@ pub enum BufferType<T> {
     None,
 }
 
+/// A oneDNN memory object holding elements of type `T`.
+///
+/// `T` must be the [`Element`] type of the descriptor's data type: the
+/// constructors return [`DnnlError::InvalidDataType`] otherwise. For a data
+/// type without an element type (such as `bf16` without the `half` feature)
+/// there is no `Memory`.
+///
+/// One [`Primitive::execute`](crate::primitive::Primitive::execute) call can
+/// take memories of different element types, through [`ExecArg`](crate::primitive::ExecArg).
 #[derive(Debug)]
-pub struct Memory<T> {
+pub struct Memory<T: Element> {
     pub(crate) handle: dnnl_memory_t,
     pub engine: Arc<Engine>,
     pub buffer_type: BufferType<T>,
     pub desc: MemoryDescriptor,
 }
 
-impl<T> Memory<T> {
+/// Checks that `T` is the element type of `desc`'s data type.
+fn check_element<T: Element>(desc: &MemoryDescriptor) -> Result<(), DnnlError> {
+    if desc.query::<DataTypeQuery>()? == T::DATA_TYPE {
+        Ok(())
+    } else {
+        Err(DnnlError::InvalidDataType)
+    }
+}
+
+impl<T: Element> Memory<T> {
     /// Creates a new memory object with a user-allocated buffer.
     ///
-    /// This function initializes a `Memory` instance using a buffer provided by the user.
-    /// The library does **not** take ownership of the buffer; therefore, the user is responsible
-    /// for ensuring that the buffer remains valid for the lifetime of the `Memory` object.
+    /// The memory takes ownership of `buffer` and frees it on drop.
     ///
-    /// # Safety
+    /// # Errors
     ///
-    /// - The user must ensure that the buffer remains valid for the lifetime of the `Memory` object.
-    /// - The buffer must be properly aligned and sized according to `memory_desc`.
-    ///
-    /// # Parameters
-    ///
-    /// - `engine`: An `Arc<Engine>` instance representing the engine to associate with this memory.
-    /// - `desc`: A `MemoryDescriptor` describing the memory layout.
-    /// - `buffer`: A raw pointer to the user-allocated buffer.
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Memory)` if the memory object is successfully created.
-    /// - `Err(DnnlError)` if the creation fails.
+    /// - [`DnnlError::InvalidDataType`] when `T` isn't the element type of
+    ///   `desc`'s data type.
+    /// - [`DnnlError::InvalidArguments`] when `buffer` is smaller than `desc`
+    ///   needs ([`MemoryDescriptor::get_size`] bytes).
     ///
     /// # Example
     ///
@@ -98,6 +107,11 @@ impl<T> Memory<T> {
         desc: MemoryDescriptor,
         buffer: AlignedBuffer<T>,
     ) -> Result<Self, DnnlError> {
+        check_element::<T>(&desc)?;
+        if std::mem::size_of_val(buffer.as_slice()) < desc.get_size() {
+            return Err(DnnlError::InvalidArguments);
+        }
+
         let mut handle = std::ptr::null_mut::<dnnl_memory>();
 
         let status = match engine.get_kind() {
@@ -140,6 +154,10 @@ impl<T> Memory<T> {
     }
 
     /// Creates a new memory object with a library-allocated buffer.
+    ///
+    /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the element type
+    /// of `desc`'s data type.
+    ///
     /// # Example
     ///
     /// ```
@@ -166,6 +184,7 @@ impl<T> Memory<T> {
         engine: Arc<Engine>,
         desc: MemoryDescriptor,
     ) -> Result<Self, DnnlError> {
+        check_element::<T>(&desc)?;
         let mut handle = std::ptr::null_mut::<dnnl_memory>();
         let status = unsafe {
             dnnl_memory_create(
@@ -189,6 +208,10 @@ impl<T> Memory<T> {
     }
 
     /// Creates a new memory object without an underlying buffer.
+    ///
+    /// Returns [`DnnlError::InvalidDataType`] when `T` isn't the element type
+    /// of `desc`'s data type.
+    ///
     /// # Example
     ///
     /// ```
@@ -215,6 +238,7 @@ impl<T> Memory<T> {
         engine: Arc<Engine>,
         desc: MemoryDescriptor,
     ) -> Result<Self, DnnlError> {
+        check_element::<T>(&desc)?;
         let mut handle = std::ptr::null_mut::<dnnl_memory>();
         let status = unsafe {
             dnnl_memory_create(&mut handle, desc.handle, engine.handle, DNNL_MEMORY_NONE)
@@ -232,36 +256,31 @@ impl<T> Memory<T> {
         }
     }
 
-    pub fn to_vec(&self) -> Result<Vec<T>, DnnlError>
-    where
-        T: Clone,
-    {
+    /// Copies the memory's data out.
+    ///
+    /// For a user buffer this is the whole buffer, which may be longer than
+    /// the descriptor needs. For a library buffer it's the descriptor's
+    /// [`get_size`](MemoryDescriptor::get_size) bytes. A memory without a
+    /// buffer returns [`DnnlError::InvalidArguments`].
+    pub fn to_vec(&self) -> Result<Vec<T>, DnnlError> {
         match self.engine.get_kind() {
             Ok(Engine::CPU) => match &self.buffer_type {
                 BufferType::UserAllocated(buffer) => Ok(buffer.as_slice().to_vec()),
                 BufferType::LibraryAllocated => {
-                    let mut buffer_ptr = std::ptr::null_mut();
-
-                    let status = unsafe {
-                        dnnl_memory_get_data_handle(
-                            self.handle,
-                            &mut buffer_ptr as *mut *mut _ as *mut *mut c_void,
-                        )
-                    };
-
-                    if status == dnnl_status_t::dnnl_success {
-                        Ok(unsafe {
-                            std::slice::from_raw_parts(
-                                buffer_ptr as *const T,
-                                self.desc.get_size() / data_type_size(dnnl_f32),
-                            )
-                        }
-                        .to_vec())
-                    } else {
-                        Err(status.into())
+                    let len = self.desc.get_size() / std::mem::size_of::<T>();
+                    if len == 0 {
+                        return Ok(Vec::new());
                     }
+
+                    let mut buffer_ptr: *mut c_void = std::ptr::null_mut();
+                    check(unsafe { dnnl_memory_get_data_handle(self.handle, &mut buffer_ptr) })?;
+                    if buffer_ptr.is_null() {
+                        return Err(DnnlError::NonNullViolated);
+                    }
+                    // oneDNN allocated `get_size()` bytes for `T`'s data type.
+                    Ok(unsafe { std::slice::from_raw_parts(buffer_ptr as *const T, len) }.to_vec())
                 }
-                BufferType::None => todo!("return error"),
+                BufferType::None => Err(DnnlError::InvalidArguments),
             },
             Ok(Engine::GPU) => {
                 todo!("Return the right data")
@@ -277,11 +296,64 @@ impl<T> Memory<T> {
     }
 }
 
-impl<T> Drop for Memory<T> {
+impl<T: Element> Drop for Memory<T> {
     fn drop(&mut self) {
         unsafe { dnnl_memory_destroy(self.handle) };
     }
 }
 
-unsafe impl<T> Sync for Memory<T> {}
-unsafe impl<T> Send for Memory<T> {}
+unsafe impl<T: Element> Sync for Memory<T> {}
+unsafe impl<T: Element> Send for Memory<T> {}
+
+mod sealed {
+    pub trait Sealed {
+        fn raw_handle(&self) -> onednnl_sys::dnnl_memory_t;
+
+        /// Bytes oneDNN may read or write through the memory's data handle.
+        fn capacity_bytes(&self) -> usize;
+    }
+}
+
+/// A [`Memory`] of any element type, for passing memories of different types
+/// to one [`Primitive::execute`](crate::primitive::Primitive::execute) call.
+pub trait AnyMemory: sealed::Sealed {
+    /// The memory's descriptor.
+    fn desc(&self) -> &MemoryDescriptor;
+
+    /// The descriptor's data type.
+    fn data_type(&self) -> dnnl_data_type_t::Type;
+}
+
+impl<T: Element> sealed::Sealed for Memory<T> {
+    fn raw_handle(&self) -> dnnl_memory_t {
+        self.handle
+    }
+
+    fn capacity_bytes(&self) -> usize {
+        match &self.buffer_type {
+            BufferType::UserAllocated(buffer) => std::mem::size_of_val(buffer.as_slice()),
+            BufferType::LibraryAllocated => self.desc.get_size(),
+            BufferType::None => 0,
+        }
+    }
+}
+
+impl<T: Element> AnyMemory for Memory<T> {
+    fn desc(&self) -> &MemoryDescriptor {
+        &self.desc
+    }
+
+    fn data_type(&self) -> dnnl_data_type_t::Type {
+        T::DATA_TYPE
+    }
+}
+
+/// The raw handle of any memory.
+pub(crate) fn raw_handle(memory: &dyn AnyMemory) -> dnnl_memory_t {
+    sealed::Sealed::raw_handle(memory)
+}
+
+/// Bytes oneDNN may read or write through any memory's data handle.
+pub(crate) fn capacity_bytes(memory: &dyn AnyMemory) -> usize {
+    sealed::Sealed::capacity_bytes(memory)
+}

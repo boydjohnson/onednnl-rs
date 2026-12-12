@@ -53,7 +53,7 @@ pub fn test_smoke_binary_add() {
 
     let src1_memory = Memory::new_with_user_buffer(engine.clone(), src1_desc, s1_buffer).unwrap();
 
-    let dst_memory = Memory::new_with_library_buffer(engine.clone(), dst_desc).unwrap();
+    let dst_memory = Memory::<f32>::new_with_library_buffer(engine.clone(), dst_desc).unwrap();
 
     // Configure the binary operation
 
@@ -89,8 +89,8 @@ pub fn test_smoke_matmul() {
     let engine = Engine::new(Engine::CPU, 0).expect("Failed to create oneDNN engine");
 
     // Step 2: Define Memory Descriptors
-    // For MatMul: src [batch, M, K], weights [batch, K, N], bias [batch, N], dst [batch, M, N]
-    // Here, we'll disable bias by passing a zeroed MemoryDescriptor
+    // For MatMul: src [batch, M, K], weights [batch, K, N], bias [batch, M, N], dst [batch, M, N]
+    // The config always takes a bias, so it's all zeros here.
 
     let src_shape = [1, 2, 3]; // [batch, M, K] where M=2, K=3
     let weights_shape = [1, 3, 2]; // [batch, K, N] where N=2
@@ -118,14 +118,14 @@ pub fn test_smoke_matmul() {
             .expect("Failed to allocate output buffer")
             .into();
 
-    let zero_bias_desc = MemoryDescriptor::new([1, 2, 2], DataType::F32, abc).unwrap();
+    let bias_desc = MemoryDescriptor::new([1, 2, 2], DataType::F32, abc).unwrap();
 
     // Step 4: Configure the MatMul Operation
     // Set up ForwardMatMulConfig with references to the memory descriptors
     let matmul_config = ForwardMatMulConfig {
         src_desc: src_desc.clone_desc().unwrap(),
         weights_desc: weights_desc.clone_desc().unwrap(),
-        bias_desc: zero_bias_desc.clone_desc().unwrap(), // Disables bias
+        bias_desc: bias_desc.clone_desc().unwrap(),
         dst_desc: dst_desc.clone_desc().unwrap(),
         attr: PrimitiveAttributes::new().unwrap(),
     };
@@ -142,9 +142,11 @@ pub fn test_smoke_matmul() {
     let weights_memory = Memory::new_with_user_buffer(engine.clone(), weights_desc, weights_buffer)
         .expect("Failed to create weights memory");
 
-    // Since we are disabling bias, create a Memory object without a buffer
-    let bias_memory = Memory::new_without_buffer(engine.clone(), zero_bias_desc)
-        .expect("Failed to create bias memory (disabled)");
+    // A zero bias. (A memory without a buffer is rejected by `execute`: the
+    // primitive reads the bias.)
+    let bias_buffer = AlignedBuffer::<f32>::zeroed(4).unwrap();
+    let bias_memory = Memory::new_with_user_buffer(engine.clone(), bias_desc, bias_buffer)
+        .expect("Failed to create bias memory");
 
     let dst_memory = Memory::new_with_user_buffer(engine.clone(), dst_desc, output_buffer)
         .expect("Failed to create destination memory");
@@ -166,7 +168,7 @@ pub fn test_smoke_matmul() {
         },
         ExecArg {
             index: DNNL_ARG_BIAS as i32,
-            mem: &bias_memory, // Bias is disabled, but required by the API
+            mem: &bias_memory,
         },
         ExecArg {
             index: DNNL_ARG_DST as i32,
