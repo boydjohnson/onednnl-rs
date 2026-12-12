@@ -7,7 +7,7 @@ use {
 
 /// A oneDNN primitive descriptor, together with the config it was created from.
 pub struct PrimitiveDescriptor<C> {
-    pub handle: dnnl_primitive_desc_t,
+    pub(crate) handle: dnnl_primitive_desc_t,
     pub config: C,
 }
 
