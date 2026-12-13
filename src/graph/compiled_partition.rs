@@ -6,7 +6,9 @@ use {
             partition::OneDNNGraphPartition,
             tensor::{
                 logical::LogicalTensor,
-                tensor::{check_cpu, mem_size, Tensor},
+                sealed::TensorInfo,
+                tensor::{check_cpu, mem_size},
+                AnyTensor,
             },
         },
         stream::Stream,
@@ -43,12 +45,26 @@ struct Port {
 /// a buffer at least as large as the port. oneDNN matches tensors to ports by
 /// position and checks neither type nor size, so without this a small buffer
 /// would be overrun and a mistyped one silently misread.
-fn check_tensors<'t>(
+///
+/// Also checks each buffer can be used on `engine`, which runs the partition:
+/// host memory only on a CPU engine, and memory oneDNN allocated only on the
+/// engine it was allocated on.
+fn check_tensors(
     ports: &[Port],
-    tensors: impl ExactSizeIterator<Item = &'t Tensor<'t>>,
+    tensors: &[TensorInfo<'_>],
+    engine: &Engine,
+    on_cpu: bool,
 ) -> Result<(), DnnlError> {
     if tensors.len() != ports.len() {
         return Err(DnnlError::InvalidArguments);
+    }
+    for tensor in tensors {
+        if tensor.host && !on_cpu {
+            return Err(DnnlError::Unsupported);
+        }
+        if !tensor.host && tensor.engine.handle != engine.handle {
+            return Err(DnnlError::InvalidArguments);
+        }
     }
     for (port, tensor) in ports.iter().zip(tensors) {
         if tensor.id != port.id {
@@ -118,34 +134,42 @@ impl CompiledPartition {
     /// of one partition and the input of the next; a tensor can't be both an
     /// input and an output of one call.
     ///
-    /// Returns [`DnnlError::Unsupported`] when `stream` isn't on a CPU engine:
-    /// [`Tensor`]s hold host memory, which a GPU kernel can't use. Returns
-    /// [`DnnlError::InvalidArguments`] when `stream` is on an engine other than
-    /// the one the partition was compiled for: oneDNN throws a C++ exception
-    /// there, which would abort the process.
+    /// Tensors are [`Tensor`](crate::graph::tensor::tensor::Tensor)s or
+    /// [`DeviceTensor`](crate::graph::tensor::device::DeviceTensor)s. To mix
+    /// the two in one call, pass `&[&dyn AnyTensor]`.
+    ///
+    /// Returns [`DnnlError::Unsupported`] for a `Tensor` when `stream` isn't on
+    /// a CPU engine: it holds host memory, which a GPU kernel can't use. Use
+    /// `DeviceTensor`s on a GPU. Returns [`DnnlError::InvalidArguments`] for a
+    /// `DeviceTensor` allocated on another engine, and when `stream` is on an
+    /// engine other than the one the partition was compiled for: oneDNN throws
+    /// a C++ exception there, which would abort the process.
     ///
     /// Waits for the work to finish before returning: oneDNN may only queue
     /// it (with the SYCL CPU runtime), and the tensors are free to be read,
     /// changed or dropped once the borrows end.
-    pub fn execute(
+    pub fn execute<I, O>(
         &self,
         stream: &Stream,
-        inputs: &[&Tensor<'_>],
-        outputs: &[&mut Tensor<'_>],
-    ) -> Result<(), DnnlError> {
-        let stream_engine = stream.get_engine();
-        check_cpu(&stream_engine)?;
-        if stream_engine.handle != self.engine.handle {
+        inputs: &[&I],
+        outputs: &[&mut O],
+    ) -> Result<(), DnnlError>
+    where
+        I: AnyTensor + ?Sized,
+        O: AnyTensor + ?Sized,
+    {
+        if stream.get_engine().handle != self.engine.handle {
             return Err(DnnlError::InvalidArguments);
         }
-        check_tensors(&self.inputs, inputs.iter().copied())?;
-        check_tensors(&self.outputs, outputs.iter().map(|t| &**t))?;
+        let on_cpu = check_cpu(&self.engine).is_ok();
+        let inputs: Vec<_> = inputs.iter().map(|t| t.info()).collect();
+        let outputs: Vec<_> = outputs.iter().map(|t| t.info()).collect();
+        check_tensors(&self.inputs, &inputs, &self.engine, on_cpu)?;
+        check_tensors(&self.outputs, &outputs, &self.engine, on_cpu)?;
 
-        // Collect the input tensor handles into a vector. This ensures the collection
-        // of pointers has a stable memory location that lives long enough for the C call.
+        // oneDNN reads the handle arrays during the call; the tensors stay
+        // borrowed until it returns.
         let mut input_handles: Vec<_> = inputs.iter().map(|t| t.handle as *const _).collect();
-
-        // Do the same for the output tensor handles.
         let mut output_handles: Vec<_> = outputs.iter().map(|t| t.handle as *const _).collect();
 
         // The C API expects the number of inputs/outputs as an integer type.
