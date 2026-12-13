@@ -11,7 +11,7 @@ use {
         dnnl_graph_logical_tensor_get_mem_size, dnnl_graph_tensor_create,
         dnnl_graph_tensor_destroy, dnnl_graph_tensor_get_data_handle, dnnl_graph_tensor_t,
     },
-    std::{any::Any, fmt, marker::PhantomData, mem::size_of, os::raw::c_void},
+    std::{any::Any, fmt, marker::PhantomData, mem::size_of, os::raw::c_void, sync::Arc},
 };
 
 /// A graph tensor: a logical tensor bound to a buffer.
@@ -140,6 +140,9 @@ pub struct Tensor<'a> {
     /// Size of the buffer at `ptr`, in bytes; at least `bytes`.
     pub(crate) capacity_bytes: usize,
     storage: Storage,
+    /// oneDNN's tensor points at the engine without owning it, and frees a
+    /// library-allocated buffer through it.
+    engine: Arc<engine::Engine>,
     _data: PhantomData<&'a mut [u8]>,
 }
 
@@ -229,7 +232,7 @@ impl Tensor<'static> {
     /// on an engine other than the CPU.
     pub fn from_vec<T: Element>(
         logical_tensor: &LogicalTensor,
-        engine: &engine::Engine,
+        engine: &Arc<engine::Engine>,
         mut data: Vec<T>,
     ) -> Result<Self, DnnlError> {
         check_element::<T>(logical_tensor)?;
@@ -249,6 +252,7 @@ impl Tensor<'static> {
             data_type: T::DATA_TYPE,
             capacity_bytes,
             storage: Storage::Owned(Box::new(data)),
+            engine: engine.clone(),
             _data: PhantomData,
         })
     }
@@ -261,7 +265,7 @@ impl Tensor<'static> {
     /// engine other than the CPU.
     pub fn zeroed(
         logical_tensor: &LogicalTensor,
-        engine: &engine::Engine,
+        engine: &Arc<engine::Engine>,
     ) -> Result<Self, DnnlError> {
         check_cpu(engine)?;
         let bytes = mem_size(logical_tensor)?;
@@ -284,7 +288,7 @@ impl Tensor<'static> {
     /// where the buffer would be device memory.
     pub fn new_library_allocated(
         logical_tensor: &LogicalTensor,
-        engine: &engine::Engine,
+        engine: &Arc<engine::Engine>,
     ) -> Result<Self, DnnlError> {
         let bytes = mem_size(logical_tensor)?;
         let handle = create_handle(logical_tensor, engine, DNNL_MEMORY_ALLOCATE)?;
@@ -297,6 +301,7 @@ impl Tensor<'static> {
             data_type: logical_tensor.handle.data_type,
             capacity_bytes: bytes,
             storage: Storage::Library,
+            engine: engine.clone(),
             _data: PhantomData,
         };
 
@@ -320,7 +325,7 @@ impl<'a> Tensor<'a> {
     /// on an engine other than the CPU.
     pub fn from_mut_slice<T: Element>(
         logical_tensor: &LogicalTensor,
-        engine: &engine::Engine,
+        engine: &Arc<engine::Engine>,
         data: &'a mut [T],
     ) -> Result<Self, DnnlError> {
         check_element::<T>(logical_tensor)?;
@@ -340,6 +345,7 @@ impl<'a> Tensor<'a> {
             data_type: T::DATA_TYPE,
             capacity_bytes,
             storage: Storage::Borrowed,
+            engine: engine.clone(),
             _data: PhantomData,
         })
     }
@@ -398,6 +404,11 @@ impl<'a> Tensor<'a> {
             }
         }
         Ok(self.as_slice::<T>().map(<[T]>::to_vec).unwrap_or_default())
+    }
+
+    /// The engine the tensor was created on.
+    pub fn engine(&self) -> &Arc<engine::Engine> {
+        &self.engine
     }
 
     /// The logical tensor's data type.

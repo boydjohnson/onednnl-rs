@@ -45,7 +45,7 @@ fn lt(id: usize) -> LogicalTensor {
 }
 
 /// `out = in0 + in1`, built for `kind` and compiled on `engine`.
-fn compiled_add(kind: dnnl_engine_kind_t::Type, engine: &Engine) -> CompiledPartition {
+fn compiled_add(kind: dnnl_engine_kind_t::Type, engine: &Arc<Engine>) -> CompiledPartition {
     let mut graph = OneDNNGraph::new(kind).unwrap();
     let op = AddOpBuilder::new(0)
         .with_input(lt(0))

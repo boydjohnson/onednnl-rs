@@ -582,7 +582,7 @@ fn test_tensor_constructors_reject_unsized_logical_tensors() {
 
 /// Round-trips `values` through an owned tensor of `data_type`.
 fn round_trip<T: Element + PartialEq + Debug>(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     data_type: dnnl_data_type_t::Type,
     values: [T; 4],
 ) {
