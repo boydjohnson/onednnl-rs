@@ -15,6 +15,7 @@ use {
         dnnl_graph_partition_get_output_ports_num, dnnl_graph_partition_is_supported,
         dnnl_graph_partition_t, dnnl_status_t,
     },
+    std::sync::Arc,
 };
 
 pub struct OneDNNGraphPartition {
@@ -117,7 +118,9 @@ impl OneDNNGraphPartition {
         Ok(supported != 0)
     }
 
-    pub fn compile(self, engine: &Engine) -> Result<CompiledPartition, DnnlError> {
+    /// Compiles the partition for `engine`. The compiled partition keeps the
+    /// engine alive and runs only on its streams.
+    pub fn compile(self, engine: &Arc<Engine>) -> Result<CompiledPartition, DnnlError> {
         let in_num = self.get_input_ports_num()?;
         let out_num = self.get_output_ports_num()?;
         let input_logical_tensors = self.get_input_ports()?;
@@ -133,7 +136,7 @@ impl OneDNNGraphPartition {
             .map(|e| &e.handle as *const dnnl_graph_logical_tensor_t)
             .collect::<Vec<_>>();
 
-        let mut cp = CompiledPartition::create(self)?;
+        let mut cp = CompiledPartition::create(self, engine.clone())?;
 
         let status = unsafe {
             dnnl_graph_partition_compile(

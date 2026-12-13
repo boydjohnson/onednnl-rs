@@ -6,9 +6,13 @@ use {
 };
 
 /// A oneDNN primitive descriptor, together with the config it was created from.
+///
+/// It keeps its engine alive: oneDNN's descriptor points at the engine
+/// without owning it.
 pub struct PrimitiveDescriptor<C> {
     pub(crate) handle: dnnl_primitive_desc_t,
     pub config: C,
+    engine: Arc<Engine>,
 }
 
 impl<C: PrimitiveConfig> PrimitiveDescriptor<C> {
@@ -43,7 +47,16 @@ impl<C: PrimitiveConfig> PrimitiveDescriptor<C> {
     /// ```
     pub fn new(config: C, engine: Arc<Engine>) -> Result<Self, DnnlError> {
         let handle = config.create_primitive_desc(&engine)?;
-        Ok(Self { handle, config })
+        Ok(Self {
+            handle,
+            config,
+            engine,
+        })
+    }
+
+    /// The engine the descriptor was created on.
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
     }
 }
 

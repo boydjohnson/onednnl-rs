@@ -7,6 +7,24 @@ use {
     std::sync::Arc,
 };
 
+/// A oneDNN engine: a CPU or GPU device that primitives and graph
+/// partitions run on.
+///
+/// [`Engine::new`] returns an `Arc<Engine>`. Everything created on an engine
+/// ([`Memory`](crate::memory::Memory), [`Stream`](crate::stream::Stream),
+/// [`PrimitiveDescriptor`](crate::primitive::descriptor::PrimitiveDescriptor),
+/// [`Primitive`](crate::primitive::Primitive), graph
+/// [`Tensor`](crate::graph::tensor::tensor::Tensor)s and
+/// [`CompiledPartition`](crate::graph::compiled_partition::CompiledPartition)s)
+/// keeps a clone of that `Arc`: oneDNN's objects point at their engine without
+/// owning it, so the engine lives until the last of them is dropped.
+///
+/// An engine is `Send` and `Sync`, so one `Arc<Engine>` can be shared across
+/// threads that create and run primitives on it concurrently. oneDNN doesn't
+/// document engine thread safety; in its source (v3.13) an engine's state is
+/// fixed at creation, its reference count is atomic, and the primitive and
+/// compiled-partition caches it uses are global and locked. Streams are
+/// another matter: see [`Stream`](crate::stream::Stream).
 #[derive(Debug)]
 pub struct Engine {
     pub(crate) handle: dnnl_engine_t,
@@ -80,5 +98,7 @@ impl Drop for Engine {
     }
 }
 
+// See the type's docs: oneDNN engines don't change after creation and can be
+// used, and released, from any thread.
 unsafe impl Sync for Engine {}
 unsafe impl Send for Engine {}

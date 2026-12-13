@@ -49,7 +49,6 @@ impl From<PropKind> for dnnl_prop_kind_t::Type {
 pub struct Primitive<C> {
     pub(crate) handle: dnnl_primitive_t,
     desc: PrimitiveDescriptor<C>,
-    engine: Arc<Engine>,
 }
 
 impl<C: PrimitiveConfig> Primitive<C> {
@@ -83,26 +82,20 @@ impl<C: PrimitiveConfig> Primitive<C> {
     /// assert!(primitive.is_ok());
     /// ```
     pub fn new(config: C, engine: Arc<Engine>) -> Result<Self, DnnlError> {
-        let desc = PrimitiveDescriptor::new(config, Arc::clone(&engine))?;
-        Self::from_descriptor(desc, engine)
+        Self::from_descriptor(PrimitiveDescriptor::new(config, engine)?)
     }
 
-    pub fn from_descriptor(
-        desc: PrimitiveDescriptor<C>,
-        engine: Arc<Engine>,
-    ) -> Result<Self, DnnlError> {
+    /// Creates a primitive from a descriptor. It runs on the descriptor's
+    /// engine.
+    pub fn from_descriptor(desc: PrimitiveDescriptor<C>) -> Result<Self, DnnlError> {
         let mut handle = std::ptr::null_mut();
         check(unsafe { dnnl_primitive_create(&mut handle, desc.handle) })?;
-        Ok(Self {
-            handle,
-            desc,
-            engine,
-        })
+        Ok(Self { handle, desc })
     }
 
     /// The engine the primitive runs on.
     pub fn engine(&self) -> &Arc<Engine> {
-        &self.engine
+        self.desc.engine()
     }
 
     /// The descriptor this primitive was created from, e.g. to use as the

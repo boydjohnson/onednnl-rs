@@ -1,5 +1,6 @@
 use {
     crate::{
+        engine::Engine,
         error::DnnlError,
         graph::{
             partition::OneDNNGraphPartition,
@@ -16,11 +17,15 @@ use {
         dnnl_graph_compiled_partition_query_logical_tensor, dnnl_graph_compiled_partition_t,
         dnnl_status_t,
     },
+    std::sync::Arc,
 };
 
 pub struct CompiledPartition {
     pub(crate) handle: dnnl_graph_compiled_partition_t,
     pub(crate) partition: OneDNNGraphPartition,
+    /// The engine it's compiled for. oneDNN's compiled partition points at it
+    /// without owning it.
+    engine: Arc<Engine>,
     /// The compiled input ports, in the order `execute` takes them.
     inputs: Vec<Port>,
     /// The compiled output ports, in the order `execute` takes them.
@@ -60,7 +65,12 @@ fn check_tensors<'t>(
 }
 
 impl CompiledPartition {
-    pub fn create(partition: OneDNNGraphPartition) -> Result<Self, DnnlError> {
+    /// An uncompiled partition for `engine`; [`OneDNNGraphPartition::compile`]
+    /// compiles it.
+    pub(crate) fn create(
+        partition: OneDNNGraphPartition,
+        engine: Arc<Engine>,
+    ) -> Result<Self, DnnlError> {
         let mut handle = std::ptr::null_mut();
         let status = unsafe { dnnl_graph_compiled_partition_create(&mut handle, partition.handle) };
         if status != dnnl_status_t::dnnl_success {
@@ -69,6 +79,7 @@ impl CompiledPartition {
         Ok(CompiledPartition {
             handle,
             partition,
+            engine,
             inputs: Vec::new(),
             outputs: Vec::new(),
         })
@@ -108,7 +119,10 @@ impl CompiledPartition {
     /// input and an output of one call.
     ///
     /// Returns [`DnnlError::Unsupported`] when `stream` isn't on a CPU engine:
-    /// [`Tensor`]s hold host memory, which a GPU kernel can't use.
+    /// [`Tensor`]s hold host memory, which a GPU kernel can't use. Returns
+    /// [`DnnlError::InvalidArguments`] when `stream` is on an engine other than
+    /// the one the partition was compiled for: oneDNN throws a C++ exception
+    /// there, which would abort the process.
     ///
     /// Waits for the work to finish before returning: oneDNN may only queue
     /// it (with the SYCL CPU runtime), and the tensors are free to be read,
@@ -119,7 +133,11 @@ impl CompiledPartition {
         inputs: &[&Tensor<'_>],
         outputs: &[&mut Tensor<'_>],
     ) -> Result<(), DnnlError> {
-        check_cpu(&stream.get_engine())?;
+        let stream_engine = stream.get_engine();
+        check_cpu(&stream_engine)?;
+        if stream_engine.handle != self.engine.handle {
+            return Err(DnnlError::InvalidArguments);
+        }
         check_tensors(&self.inputs, inputs.iter().copied())?;
         check_tensors(&self.outputs, outputs.iter().map(|t| &**t))?;
 
@@ -153,6 +171,11 @@ impl CompiledPartition {
             return Err(status.into());
         }
         waited
+    }
+
+    /// The engine the partition is compiled for.
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
     }
 
     pub fn query_logical_tensor(&self, index: usize) -> Result<LogicalTensor, DnnlError> {
