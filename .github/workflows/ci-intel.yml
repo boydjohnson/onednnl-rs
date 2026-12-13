@@ -39,9 +39,9 @@ jobs:
               uses: actions/cache@v3
               with:
                   path: /opt/intel/oneapi
-                  key: oneapi-${{ env.CACHE_NUMBER }}
-                  restore-keys: |
-                      oneapi-
+                  # Keyed on the oneAPI release so a version change reinstalls
+                  # instead of restoring the previous release's tree.
+                  key: oneapi-dnnl-2026.1
 
             - name: Set up Intel oneAPI APT repository
               if: steps.cache-oneapi.outputs.cache-hit != 'true'
@@ -50,9 +50,9 @@ jobs:
                   echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" | sudo tee /etc/apt/sources.list.d/oneAPI.list
                   sudo apt update
 
-            - name: Install Intel oneAPI OneDNN package 2025.2
+            - name: Install Intel oneAPI OneDNN package 2026.1 (oneDNN 3.13)
               if: steps.cache-oneapi.outputs.cache-hit != 'true'
-              run: sudo apt install -y intel-oneapi-dnnl-devel-2025.2
+              run: sudo apt install -y intel-oneapi-dnnl-devel-2026.1
 
             - name: Build
               run: |
