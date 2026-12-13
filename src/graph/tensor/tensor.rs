@@ -3,7 +3,11 @@ use {
         element::{with_element_type, Element},
         engine,
         error::{check, DnnlError},
-        graph::tensor::logical::LogicalTensor,
+        graph::tensor::{
+            logical::LogicalTensor,
+            sealed::{Sealed, TensorInfo},
+            AnyTensor,
+        },
         memory::{data_type_size, DNNL_MEMORY_ALLOCATE},
     },
     onednnl_sys::{
@@ -38,6 +42,7 @@ use {
 /// [`DnnlError::Unsupported`] for an engine other than the CPU. On a GPU
 /// engine oneDNN takes a host pointer without complaint but its kernels can't
 /// use it, and a buffer it allocates is device memory the views can't read.
+/// Use a [`DeviceTensor`](crate::graph::tensor::device::DeviceTensor) there.
 ///
 /// ```
 /// use onednnl::{
@@ -279,8 +284,8 @@ impl Tensor<'static> {
         )
     }
 
-    /// Creates a tensor whose buffer oneDNN allocates and frees. Works for any
-    /// data type; views need a matching [`Element`] type.
+    /// Creates a tensor whose buffer oneDNN allocates and frees, zeroed. Works
+    /// for any data type; views need a matching [`Element`] type.
     ///
     /// oneDNN fails to allocate a zero-size buffer
     /// ([`DnnlError::OutOfMemory`]); use [`zeroed`](Tensor::zeroed) for that.
@@ -311,6 +316,8 @@ impl Tensor<'static> {
             return Err(DnnlError::NonNullViolated);
         }
         tensor.ptr = data as *mut u8;
+        // oneDNN doesn't initialize the buffer, and the views read it.
+        unsafe { std::ptr::write_bytes(tensor.ptr, 0, bytes) };
         Ok(tensor)
     }
 }
@@ -428,6 +435,21 @@ impl<'a> Tensor<'a> {
         self.bytes == 0
     }
 }
+
+impl Sealed for Tensor<'_> {
+    fn info(&self) -> TensorInfo<'_> {
+        TensorInfo {
+            handle: self.handle,
+            id: self.id,
+            data_type: self.data_type,
+            capacity_bytes: self.capacity_bytes,
+            engine: &self.engine,
+            host: true,
+        }
+    }
+}
+
+impl AnyTensor for Tensor<'_> {}
 
 impl Drop for Tensor<'_> {
     fn drop(&mut self) {

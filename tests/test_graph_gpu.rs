@@ -1,6 +1,7 @@
-//! The graph API on a GPU engine. Graph tensors hold host memory, which a GPU
-//! kernel can't use and oneDNN doesn't reject, so tensors and execution are
-//! CPU only. The tests skip when there's no GPU engine.
+//! The graph API on a GPU engine with host-memory `Tensor`s, which a GPU
+//! kernel can't use and oneDNN doesn't reject, so they're CPU only. GPU
+//! execution with `DeviceTensor`s is in `test_device_tensor.rs`. The tests
+//! skip when there's no GPU engine.
 
 use {
     onednnl::{
